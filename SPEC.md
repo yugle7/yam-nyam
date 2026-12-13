@@ -26,7 +26,7 @@ Single-user, offline-first food diary installed as a PWA. The user can:
 - record meals by text parsing, voice, photo, search, or quick picks;
 - track calories, macros, micronutrients, health score, water, sleep, steps, and weight;
 - create/edit/archive custom products, dishes, and recipes;
-- view diary history and 12 statistics charts for day/week/month;
+- view diary history and 13 statistics charts for day/week/month;
 - export/import all local data;
 - optionally sync meal photos to remote storage.
 
@@ -148,7 +148,7 @@ One JSON object per food, in the `foods.jsonl` catalog format, values per 100 g:
 
 ```js
 {
-  id, name, en, kind,           // app fields: id is referenced by meals; kind "dish", default "product"
+  id, ru, en, kind,             // ru replaces catalog name; id is referenced by meals; kind "dish", default "product"
   nutrients: { energy, protein, fat, carbohydrate, fiber, sugar, free_sugar, fat_trans },
   vitamins: { a, c, d, e, k, b6, b12, b9 },
   minerals: { ca, fe, k, mg, zn, na },  // na mg → salt = na / 400 g
@@ -158,7 +158,7 @@ One JSON object per food, in the `foods.jsonl` catalog format, values per 100 g:
 }
 ```
 
-- `refFood()` in `script.js` converts records to Food; `name` is capitalized; `en` defaults to `name`.
+- `refFood()` in `script.js` converts records to Food; `ru` is capitalized; `en` defaults to `ru`.
 - Missing keys count as `0`; other catalog keys are ignored.
 
 ### Meal and item
@@ -513,20 +513,28 @@ Periods: day, week (default), month; previous/next range; period change resets t
 | Chart ID | Content |
 | --- | --- |
 | `calories-chart` | Intake, target, 7-day average in week view |
-| `macros-chart` | Stacked protein/fat/carbs |
-| `balance-chart` | Macro imbalance in kcal |
-| `meal-type-chart` | Calories by meal type |
+| `macros-chart` | Stacked bars: protein/fat/carbs shares of their energy, dashed goal ratio |
+| `sources-chart` | Top 7 foods by calories/sugar/salt/satFat (`source-mode`), share of total |
+| `meal-type-chart` | Stacked bars: calories by meal type |
+| `tags-chart` | All meals and each tag by calories per meal, health score or meal count (`tag-mode`); bar color is health |
 | `water-chart` | Water bars vs target |
 | `health-chart` | Health score and average |
-| `nutrient-chart` | Fiber/sugar/salt/satFat; grams or % goal |
-| `weight-chart` | Weight, trend, range change |
+| `nutrient-chart` | Fiber/sugar/salt/satFat as % of goal, 100% goal line |
+| `weight-chart` | Weigh-ins (dots), trend, calorie forecast (gray), trend change over the range |
 | `sleep-chart` | Sleep bars vs target |
 | `steps-chart` | Steps bars vs target |
 | `hour-heatmap` | 7×24 weekday/hour calories |
-| `micro-chart` | Micronutrient %DV bars |
+| `micro-chart` | Micronutrient %DV bars: red < 50%, yellow < 100%, green; note on own foods without micro |
 
-`nutrient-mode` toggles grams/% for the nutrient chart. Charts are SVG, responsive on resize, and
-use the shared hover/tap tooltip.
+- Water, weight, sleep and steps are hidden in the day period; the heatmap is shown for the month
+  only.
+- Weight shows real weigh-ins only. The trend is an exponential moving average: a weigh-in after
+  `n` days moves it by `1 − 0.9ⁿ`; it is drawn from the first weigh-in to the last one.
+- The forecast starts from the trend: `+ Σ(day calories − maintenance) / 7700` over logged days,
+  where maintenance is the computed `getGoals(person).calories` (manual goals are ignored).
+
+`source-mode` picks the nutrient for sources, `tag-mode` the tag metric. Charts are SVG, responsive on resize, and use the shared hover/tap tooltip. Lines are monotone
+cubic curves: smooth, never overshooting the values; only a lone value is drawn as a dot.
 
 ## 13. Profile, Goals, Health
 
@@ -626,7 +634,9 @@ PWA:
 - separate food cache;
 - network-first navigation; cache-first static assets;
 - non-GET/cross-origin requests pass through;
-- cache versions: `CODE_VERSION` (shell/assets), `REFS_VERSION` (`foods.js`);
+- cache versions: `CODE_VERSION` (shell/assets), `REFS_VERSION` (`foods.js`); a JS/CSS change
+  without an `index.html` change reaches users only after a `CODE_VERSION` bump; installs bypass
+  the HTTP cache;
 - app works offline after first load; cloud/photo remote actions need network;
 - day rolls over when tab becomes visible.
 
@@ -679,7 +689,7 @@ editor: dish-name, dish-kind, dish-basis, dish-serving-grams, dish-yield,
         dish-calories, dish-protein, dish-fat, dish-carbs,
         dish-micro, dish-micro-fields, dish-micro-mode, ingredients-list,
         add-ingredient, dish-tags, dish-save, dish-cancel
-stats: period, range, nutrient-mode
+stats: period, range, source-mode, tag-mode
 ```
 
 ### Key functions

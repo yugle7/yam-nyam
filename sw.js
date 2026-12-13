@@ -1,6 +1,6 @@
 const APP_PREFIX = "yamnyam";
-const CODE_VERSION = "2026-12-13"; // matches version in manifest.webmanifest
-const REFS_VERSION = "4"; // bumped only when foods.js changes
+const CODE_VERSION = "2026-12-13.6"; // matches version in manifest.webmanifest
+const REFS_VERSION = "5"; // bumped only when foods.js changes
 
 const STATIC_CACHE = `${APP_PREFIX}-${CODE_VERSION}`;
 const REFS_CACHE = `${APP_PREFIX}-${REFS_VERSION}`;
@@ -25,15 +25,18 @@ const REFS_URL = "foods.js";
 
 const scoped = (path) => new URL(path, self.registration.scope).href;
 
+// Bypasses the HTTP cache, so a new version never caches stale files
+const freshRequest = (path) => new Request(scoped(path), { cache: "reload" });
+
 // Install: cache static assets and the food database
 self.addEventListener("install", (e) => {
   e.waitUntil(
     (async () => {
       const statics = await caches.open(STATIC_CACHE);
-      await statics.addAll(STATIC_URLS.map(scoped));
+      await statics.addAll(STATIC_URLS.map(freshRequest));
       const refs = await caches.open(REFS_CACHE);
       if (!(await refs.match(scoped(REFS_URL))))
-        await refs.add(scoped(REFS_URL));
+        await refs.add(freshRequest(REFS_URL));
       self.skipWaiting();
     })(),
   );
@@ -80,7 +83,7 @@ const networkFirst = async (request) => {
       if (!cached || (await cached.text()) !== fresh) {
         await Promise.all(
           STATIC_URLS.filter((path) => path !== "./").map(async (path) => {
-            const res = await fetch(scoped(path), { cache: "reload" });
+            const res = await fetch(freshRequest(path));
             if (res.ok) await cache.put(scoped(path), res.clone());
           }),
         );
@@ -104,8 +107,4 @@ self.addEventListener("fetch", (e) => {
   if (url.pathname.endsWith(`/${REFS_URL}`))
     return e.respondWith(cacheFirst(REFS_CACHE, e.request));
   e.respondWith(cacheFirst(STATIC_CACHE, e.request));
-});
-
-self.addEventListener("message", (e) => {
-  if (e.data === "skipWaiting") self.skipWaiting();
 });

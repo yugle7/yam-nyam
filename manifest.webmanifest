@@ -2,12 +2,12 @@
   "id": "./",
   "name": "Food Diary",
   "short_name": "Food Diary",
-  "description": "An offline food diary: meals by text, voice and photo, calories, macros, micronutrients and 12 progress charts.",
+  "description": "An offline food diary: meals by text, voice and photo, calories, macros, micronutrients and 13 progress charts.",
   "description_localized": {
-    "ru": "Офлайн-дневник питания: приемы пищи текстом, голосом и с фото, КБЖУ, микронутриенты и 12 графиков прогресса.",
-    "en": "An offline food diary: meals by text, voice and photo, calories, macros, micronutrients and 12 progress charts."
+    "ru": "Офлайн-дневник питания: приемы пищи текстом, голосом и с фото, КБЖУ, микронутриенты и 13 графиков прогресса.",
+    "en": "An offline food diary: meals by text, voice and photo, calories, macros, micronutrients and 13 progress charts."
   },
-  "version": "2026-12-13",
+  "version": "2026-12-13.6",
   "scope": "./",
   "start_url": "./",
   "display": "standalone",

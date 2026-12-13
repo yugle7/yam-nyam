@@ -75,6 +75,7 @@ const DINNER = 3;
 
 const DAY = 0;
 const WEEK = 1;
+const MONTH = 2;
 
 const MAX_GRAMS = 5000;
 const DEFAULT_SERVING = 100;
@@ -132,11 +133,9 @@ const STORAGE_KEYS = [
 // 2. EXTERNAL DATA
 // ==========================================================================
 
-const REFS = Array.isArray(window.REFS)
-    ? window.REFS
-    : (console.warn("window.REFS is not an array, food base is empty"), []);
-const translations = window.TRANSLATIONS || {};
-const PHOTO_API_URL = window.PHOTO_API_URL || "";
+const REFS = window.REFS;
+const translations = window.TRANSLATIONS;
+const PHOTO_API_URL = window.PHOTO_API_URL;
 const CLOUD_FOOD_API_URL = "https://functions.yandexcloud.net/GET_MEAL_FUNCTION_ID";
 
 // ==========================================================================
@@ -182,6 +181,8 @@ const getDateKey = (d) => {
     d = new Date(d);
     return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
 };
+const getKeyDate = (key) =>
+    new Date(Math.floor(key / 10000), (Math.floor(key / 100) % 100) - 1, key % 100);
 const getTimeText = (d) => {
     d = new Date(d);
     return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -298,7 +299,7 @@ const sumItems = (items) => {
 const clamp = (x, min = 0, max = 1) => Math.min(max, Math.max(min, x));
 
 const computeHealth = (nutrition, micro = {}) => {
-    let {calories, protein, fat, fiber, freeSugar, salt, satFat, transFat} = nutrition;
+    const {calories, protein, fat, fiber, freeSugar, salt, satFat, transFat} = nutrition;
     const unsatFat = Math.max(0, fat - satFat - transFat);
 
     const microCoverage = Object.entries(micro).reduce(
@@ -317,7 +318,7 @@ const computeHealth = (nutrition, micro = {}) => {
         10 * clamp(unsatFat / 70) +
         5 * clamp(microCoverage / 3);
 
-    return Math.round(Math.max(0, Math.min(100, s)));
+    return Math.round(clamp(s, 0, 100));
 };
 
 const healthColor = (score) => {
@@ -401,22 +402,6 @@ const updatePerson = () => {
     person.goals = goals;
 };
 
-const linearRegression = (points) => {
-    const n = points.length;
-    if (n < 2) return null;
-    const mx = points.reduce((s, p) => s + p.x, 0) / n;
-    const my = points.reduce((s, p) => s + p.y, 0) / n;
-    let sxx = 0;
-    let sxy = 0;
-    points.forEach(({x, y}) => {
-        sxx += (x - mx) ** 2;
-        sxy += (x - mx) * (y - my);
-    });
-    if (!sxx) return null;
-    const b = sxy / sxx;
-    return {a: my - b * mx, b};
-};
-
 const computeFromIngredients = (ingredients, yieldGrams) => {
     const dst = {
         grams: 0,
@@ -428,7 +413,7 @@ const computeFromIngredients = (ingredients, yieldGrams) => {
         const f = findFood(foodId);
         if (!f) continue;
         dst.grams += grams;
-        NUTRIENT_KEYS.forEach(k => (dst.nutrition[k] += (f.nutrition[k] || 0) * grams),);
+        NUTRIENT_KEYS.forEach(k => (dst.nutrition[k] += (f.nutrition[k] || 0) * grams));
         MICRO_KEYS.forEach(k => (dst.micro[k] += (f.micro[k] || 0) * grams));
     }
 
@@ -453,7 +438,7 @@ const refFood = (r) => {
     const n = r.nutrients;
     const v = r.vitamins || {};
     const m = r.minerals || {};
-    const name = capitalize(r.name);
+    const name = capitalize(r.ru);
     const nutrition = {
         calories: n.energy || 0,
         protein: n.protein || 0,
@@ -1112,27 +1097,10 @@ const saveTags = () => write("tags", tags);
 const saveFavorites = () => write("favorites", favorites);
 const saveRecents = () => write("recents", recents);
 
+// age is derived from birthdate and not stored
 const personToStore = () => {
-    const {
-        sex,
-        birthdate,
-        height,
-        weight,
-        activity,
-        targets,
-        goals,
-        manual,
-    } = person;
-    return {
-        sex,
-        birthdate,
-        height,
-        weight,
-        activity,
-        targets,
-        goals,
-        manual,
-    };
+    const {age, ...stored} = person;
+    return stored;
 };
 
 const savePerson = () => {
@@ -1158,10 +1126,7 @@ const loadFoods = () => {
 };
 
 const loadLogs = () => {
-    logs.weight = read("weight", []);
-    logs.water = read("water", []);
-    logs.sleep = read("sleep", []);
-    logs.steps = read("steps", []);
+    Object.keys(logs).forEach((k) => (logs[k] = read(k, [])));
 };
 
 const loadTags = () => {
@@ -1223,18 +1188,6 @@ const exportData = () => {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 
-const IMPORT_ARRAYS = [
-    "meals",
-    "foods",
-    "weight",
-    "water",
-    "sleep",
-    "steps",
-    "tags",
-    "favorites",
-    "recents",
-];
-
 const validImport = (data) => {
     try {
         const {sex, height, weight, activity, birthdate} = data.person;
@@ -1242,7 +1195,7 @@ const validImport = (data) => {
             data.app === APP_NAME &&
             // Earlier versions exported an empty birthdate as false/null
             [height, weight, activity, sex, birthdate || 0].every(Number.isFinite) &&
-            IMPORT_ARRAYS.every((k) => Array.isArray(data[k])) &&
+            STORAGE_KEYS.every((k) => k === "person" || Array.isArray(data[k])) &&
             data.meals.every(
                 (m) =>
                     Number.isFinite(m.created) &&
@@ -1256,9 +1209,7 @@ const validImport = (data) => {
 };
 
 const importData = (data) => {
-    const payload = Object.fromEntries(IMPORT_ARRAYS.map((k) => [k, data[k]]));
-    payload.person = data.person;
-    if (!Object.keys(payload).every((k) => write(k, payload[k]))) return;
+    if (!STORAGE_KEYS.every((k) => write(k, data[k]))) return;
     loadAll();
     date = new Date();
     calendarDate = new Date(date);
@@ -1333,15 +1284,15 @@ const loadImage = (file) =>
         img.src = url;
     });
 
-const compressImage = async (file, maxWidth = 1280, quality = 0.82) => {
+const compressImage = async (file) => {
     const source = await createImageBitmap(file).catch(() => loadImage(file));
-    const scale = Math.min(1, maxWidth / Math.max(source.width, source.height));
+    const scale = Math.min(1, PHOTO_MAX_WIDTH / Math.max(source.width, source.height));
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(source.width * scale);
     canvas.height = Math.round(source.height * scale);
     canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise((resolve) =>
-        canvas.toBlob(resolve, "image/jpeg", quality),
+        canvas.toBlob(resolve, "image/jpeg", PHOTO_QUALITY),
     );
     return {blob, width: canvas.width, height: canvas.height};
 };
@@ -1349,11 +1300,7 @@ const compressImage = async (file, maxWidth = 1280, quality = 0.82) => {
 const addPhoto = async (file) => {
     if (!photoDb) return null;
     try {
-        const {blob, width, height} = await compressImage(
-            file,
-            PHOTO_MAX_WIDTH,
-            PHOTO_QUALITY,
-        );
+        const {blob, width, height} = await compressImage(file);
         const id = nextPhotoId();
         await putPhoto({
             id,
@@ -1609,6 +1556,15 @@ const onSegment = (segment, attr, callback) => {
     });
 };
 
+const onChips = (chips, callback) => {
+    chips.addEventListener("click", (e) => {
+        const button = e.target.closest("button");
+        if (!button) return;
+        [...chips.children].forEach((b) => b.classList.toggle("selected", b === button));
+        callback(button.dataset.mode);
+    });
+};
+
 const healthBar = (score) =>
     score == null
         ? ""
@@ -1649,21 +1605,16 @@ const getMarkHtml = (s) => {
     return `<i style="width:${size}px;height:${size}px;background:${healthColor(s.healthScore)}"></i>`;
 };
 
-const addPageMonth = (delta) => {
-    const month = calendarDate.getMonth() + delta;
-    const year = calendarDate.getFullYear();
-    const m = (month + 12) % 12;
-    const y = year + delta * (month !== m);
-    calendarDate.setDate(1);
-    calendarDate.setFullYear(y);
-    calendarDate.setMonth(m);
-};
+// The first day of the calendar month shifted by delta months
+const pageMonth = (delta) =>
+    new Date(calendarDate.getFullYear(), calendarDate.getMonth() + delta, 1);
+
+const addPageMonth = (delta) => (calendarDate = pageMonth(delta));
 
 const getCalendarPage = (delta = 0) => {
-    const month = calendarDate.getMonth() + delta;
-    const year = calendarDate.getFullYear();
-    const m = (month + 12) % 12;
-    const y = year + delta * (month !== m);
+    const month = pageMonth(delta);
+    const y = month.getFullYear();
+    const m = month.getMonth();
     const k = 100 * y + m;
 
     if (calendarPages[k]) return calendarPages[k];
@@ -1895,14 +1846,14 @@ applyLog.onclick = () => {
 
     // An empty or zero value removes the day's record
     logs[logKind] = logs[logKind].filter(q => q.key !== key);
-    if (value) logs[logKind].push({key, date: new Date().getTime(), value});
+    if (value) logs[logKind].push({key, date: Date.now(), value});
 
     if (logKind === "weight" && logs.weight.length) {
         updatePersonWeight();
         savePerson();
         renderPerson();
     }
-    write(logKind, logs[logKind])
+    write(logKind, logs[logKind]);
 
     closeSheet();
     renderDiary();
@@ -1916,26 +1867,42 @@ closeLog.onclick = closeSheet;
 
 const RING_LENGTH = 2 * Math.PI * 28;
 
-const microEntries = (micro, g = 1) =>
+// Micronutrients as % of the daily value
+const microEntries = (micro) =>
     MICRO_KEYS.map((k) => ({
-        label: `${S[k]}`,
-        value:
-            micro[k] == null ? null : ((micro[k] * g) / MICRO_NORMALS[k]) * 100,
+        label: S[k],
+        value: (micro[k] / MICRO_NORMALS[k]) * 100,
     }));
 
-const microBarsHtml = (entries) =>
+// Horizontal bars: the bar takes count / total of the width, text goes after it
+const hBarsHtml = (entries) =>
     entries
         .map(
-            ({label, value}) => `
+            ({label, count, total, text, color}) => `
     <div class="h-col">
         <div class="h-label">${label}</div>
-        <div class="h-value" style="--count:${value == null ? 0 : Math.min(150, value)};--total:150">
-            ${value == null ? "" : '<div class="h-bar" style="--color:var(--accent)"></div>'}
-            <span class="h-number ${value == null ? "help" : ""}">${value == null ? "—" : `${fmt(value)}%`}</span>
+        <div class="h-value" style="--count:${count};--total:${total}">
+            <div class="h-bar" style="--color:${color}"></div>
+            <span class="h-number">${text}</span>
         </div>
     </div>`,
         )
         .join("");
+
+// Red below half of the daily value, yellow below the full one, green from it
+const microColor = (value) =>
+    value < 50 ? "var(--red)" : value < 100 ? "var(--yellow)" : "var(--green)";
+
+const microBarsHtml = (entries) =>
+    hBarsHtml(
+        entries.map(({label, value}) => ({
+            label,
+            count: Math.min(150, value),
+            total: 150,
+            text: `${fmt(value)}%`,
+            color: microColor(value),
+        })),
+    );
 
 const renderDayMicro = () => {
     const d = getDateKey(date);
@@ -2201,21 +2168,22 @@ const openItemCreation = (i) => {
     openDishPage({name: item.name, action: {type: "replace", index: i}});
 };
 
+const openItem = (card) => {
+    const i = +card.dataset.i;
+    if (isProblem(meal.items[i])) openItemCreation(i);
+    else openPortion(i);
+};
+
 mealItems.onclick = (e) => {
     const card = e.target.closest(".card-item");
-    if (!card) return;
-    const i = +card.dataset.i;
-    if (meal.items[i].foodId == null) openItemCreation(i);
-    else openPortion(i);
+    if (card) openItem(card);
 };
 
 mealItems.onkeydown = (e) => {
     const card = e.target.closest(".card-item");
     if (card && (e.key === "Enter" || e.key === " ")) {
         e.preventDefault();
-        const i = +card.dataset.i;
-        if (meal.items[i].foodId == null) openItemCreation(i);
-        else openPortion(i);
+        openItem(card);
     }
 };
 
@@ -2911,7 +2879,7 @@ const DISH_LIMITS = {
 };
 const PREFILLED = ["fiber", "sugar", "salt", "satFat"];
 
-const renderDishMicro = (micro = dish.micro || emptyMicro()) => {
+const renderDishMicro = () => {
     dishMicroFields.innerHTML = MICRO_KEYS.map((k) => {
         const unit = microMode === "pct" ? "%" : MICRO_UNITS[k];
         return `<label class="field">
@@ -2927,11 +2895,10 @@ const renderDishMicro = (micro = dish.micro || emptyMicro()) => {
         const input = $(`dish-micro-${k}`);
         dishMicroInputs[k] = input;
         const normal = MICRO_NORMALS[k];
-        const percent = microMode === "pct" && normal;
-        const value = micro[k] || 0;
+        const percent = microMode === "pct";
+        const value = dish.micro[k] || 0;
         input.value = fmt(percent ? (value / normal) * 100 : value, 1);
         input.readOnly = dish.kind === "recipe";
-        if (!input.readOnly) input.removeAttribute("readonly");
         input.closest(".unit-field").addEventListener(
             "click",
             () => input.focus(),
@@ -2948,25 +2915,15 @@ const renderDishMicro = (micro = dish.micro || emptyMicro()) => {
 };
 
 const openDishPage = ({food = null, name = "", action}) => {
-
-    dish = food
-        ? {
-            editing: food,
-            action,
-            kind: food.kind,
-            basis: "100",
-            ingredients: food.ingredients.map((i) => ({...i})),
-            micro: food.micro ? {...food.micro} : emptyMicro(),
-            tags: new Set(food.tags || []),
-        }
-        : {
-            action,
-            kind: "product",
-            basis: "100",
-            ingredients: [],
-            micro: emptyMicro(),
-            tags: new Set(),
-        };
+    dish = {
+        editing: food,
+        action,
+        kind: food ? food.kind : "product",
+        basis: "100",
+        ingredients: food ? food.ingredients.map((i) => ({...i})) : [],
+        micro: {...emptyMicro(), ...food?.micro},
+        tags: new Set(food?.tags),
+    };
 
     dishName.value = food ? food[lang] : name;
     Object.entries(dishInputs).forEach(([k, input]) => {
@@ -2997,16 +2954,10 @@ const openDishPage = ({food = null, name = "", action}) => {
 const closeDishPage = (food) => {
     const action = dish.action;
 
-    if (action.type === "ingredientAdd" || action.type === "ingredientView") {
+    // Back to the recipe the ingredient was opened from
+    if (action.type === "ingredientView") {
         const recipe = action.recipe;
         dish = recipe.dish;
-        if (food && action.type === "ingredientAdd") {
-            dish.ingredients.push({
-                foodId: food.id,
-                grams: food.servingGrams || DEFAULT_SERVING,
-            });
-        }
-
         renderPage("dish", false);
         dishName.value = recipe.name;
         dishServing.value = recipe.serving;
@@ -3084,7 +3035,7 @@ const matchRef = () => {
 
     if (match) {
         const f = match.food;
-        dish.micro = {...(f.micro || emptyMicro())};
+        dish.micro = {...f.micro};
         renderDishMicro();
         prefill(dishServing, f.servingGrams, 0);
         PREFILLED.forEach((k) =>
@@ -3137,18 +3088,14 @@ const readDish = () => {
             grams: recipe.grams,
             servingGrams: serving || grams || DEFAULT_SERVING,
             yieldGrams: grams || null,
-            recipe,
         };
     }
 
-    const values = Object.fromEntries(
-        NUTRIENT_KEYS.map((k) => [k, parseNumber(dishInputs[k].value) || 0]),
-    );
     const base = dish.basis === "serving" ? serving : 100;
     const nutrition = Object.fromEntries(
         NUTRIENT_KEYS.map((k) => [
             k,
-            base > 0 ? ((values[k] || 0) / base) * 100 : 0,
+            base > 0 ? ((parseNumber(dishInputs[k].value) || 0) / base) * 100 : 0,
         ]),
     );
     return {
@@ -3157,7 +3104,7 @@ const readDish = () => {
             base > 0 &&
             nutrition.protein + nutrition.fat + nutrition.carbs <= 100,
         nutrition,
-        micro: dish.micro || emptyMicro(),
+        micro: dish.micro,
         servingGrams: serving || DEFAULT_SERVING,
         yieldGrams: null,
     };
@@ -3269,7 +3216,7 @@ dishCancel.onclick = () => closeDishPage(null);
 
 dishArchive.onclick = () =>
     showModal(S.deleteFoodQuestion, () => {
-        const i = foods.findIndex(({id}) => id === dish.editing.id);
+        const i = foods.indexOf(dish.editing);
         foods[i] = {...foods[i], archived: true};
         saveFoods();
         favorites = favorites.filter((id) => id !== foods[i].id);
@@ -3327,10 +3274,9 @@ const renderLogRings = () => {
         {
             kind: "weight",
             target: 1,
-            delta: delta,
+            delta,
             value: weight,
             label: S.weight,
-            unit: S.kg,
             color: "--red",
         },
         {
@@ -3339,7 +3285,6 @@ const renderLogRings = () => {
             delta: steps,
             value: steps,
             label: S.steps,
-            unit: S.logUnits.steps,
             color: "--yellow",
         },
         {
@@ -3348,7 +3293,6 @@ const renderLogRings = () => {
             delta: sleep,
             value: sleep,
             label: S.sleep,
-            unit: S.h,
             color: "--green",
         },
         {
@@ -3357,7 +3301,6 @@ const renderLogRings = () => {
             delta: water,
             value: round(water / 1000, 1),
             label: S.water,
-            unit: S.l,
             color: "--blue",
         },
     ]
@@ -3380,7 +3323,6 @@ const renderDayRings = () => {
             delta: s.calories,
             value: round(s.calories),
             label: S.calories,
-            unit: S.kcal,
             color: "--red",
         },
         {
@@ -3389,7 +3331,6 @@ const renderDayRings = () => {
             delta: s.protein,
             value: round(s.protein),
             label: S.protein,
-            unit: S.g,
             color: "--blue",
         },
         {
@@ -3398,7 +3339,6 @@ const renderDayRings = () => {
             delta: s.fat,
             value: round(s.fat),
             label: S.fat,
-            unit: S.g,
             color: "--yellow",
         },
         {
@@ -3407,7 +3347,6 @@ const renderDayRings = () => {
             delta: s.carbs,
             value: round(s.carbs),
             label: S.carbs,
-            unit: S.g,
             color: "--green",
         },
     ]
@@ -3523,7 +3462,7 @@ const renderActivityLevel = () => {
                 : best,
         0,
     );
-    activityLevel.textContent = `${S.activityLevels[i]}`;
+    activityLevel.textContent = S.activityLevels[i];
     activityInput.style.setProperty("--value", `${person.activity * 100 - 100}%`);
 };
 
@@ -3532,12 +3471,11 @@ activityInput.addEventListener("input", () => {
     renderActivityLevel();
 });
 
-// Плавный слайдер: сохраняем при отпускании, как остальные поля
+// Smooth slider: save on release, like the other fields
 activityInput.addEventListener("change", () => {
     savePerson();
     renderPerson();
 });
-
 
 maskNumber(heightInput, 250, 0);
 maskNumber(weightInput, 500, 1);
@@ -3743,9 +3681,7 @@ importInput.onchange = async () => {
     let data = null;
     try {
         data = JSON.parse(await file.text());
-    } catch {
-        data = null;
-    }
+    } catch {}
     if (!validImport(data)) return showMessage(S.importError);
     showModal(S.importQuestion, () => importData(data));
 };
@@ -3758,7 +3694,8 @@ resetButton.onclick = () => showModal(S.resetQuestion, resetData);
 
 let period = WEEK;
 let currentDate = new Date();
-let nutrientMode = "sum";
+let sourceKey = "calories";
+let tagKey = "calories";
 
 const getRange = (d, p) => {
     d = startOfDay(d);
@@ -3847,17 +3784,6 @@ const pastDays = (start, end) => {
     return days;
 };
 
-const DAY_SUM_KEYS = [
-    "calories",
-    "protein",
-    "fat",
-    "carbs",
-    "fiber",
-    "sugar",
-    "salt",
-    "satFat",
-];
-
 const daySummaryOf = (list) => {
     // Group items by meal type in one pass, without repeated filtering
     const all = [];
@@ -3869,7 +3795,7 @@ const daySummaryOf = (list) => {
     }
     const s = sumItems(all);
     return {
-        ...Object.fromEntries(DAY_SUM_KEYS.map((k) => [k, s[k]])),
+        ...Object.fromEntries(GOAL_KEYS.map((k) => [k, s[k]])),
         health: s.healthScore,
         count: list.length,
         ...Object.fromEntries(
@@ -3878,7 +3804,7 @@ const daySummaryOf = (list) => {
     };
 };
 
-const SUMMARY_KEYS = [...NUTRIENT_KEYS, "health", "count", ...MEAL_TYPES];
+const SUMMARY_KEYS = [...GOAL_KEYS, "health", "count", ...MEAL_TYPES];
 
 const averageSummaries = (list) => {
     if (!list.length) return null;
@@ -3906,18 +3832,6 @@ const aggregate = (b) => {
     if (period !== DAY) return aggregateDays(b);
     const list = meals.filter((m) => m.eaten >= b.start && m.eaten < b.end);
     return list.length ? daySummaryOf(list) : null;
-};
-
-const aggregateWater = (b) => {
-    if (b.start > new Date()) return null;
-    // Water is logged as a daily total
-    if (period === DAY) return getValue('water', getDateKey(b.start));
-    const values = pastDays(b.start, b.end)
-        .map(d => getValue('water', getDateKey(d)))
-        .filter((v) => v > 0);
-    return values.length
-        ? values.reduce((a, v) => a + v, 0) / values.length
-        : null;
 };
 
 const cumulative = (values, buckets) => {
@@ -3953,16 +3867,18 @@ const CHART_HEIGHT = 200;
 const PAD = {l: 40, r: 10, t: 12, b: 24};
 const chartTips = new Map();
 
-const empty = (id) => {
-    $(id).innerHTML = `<div class="empty">${S.noData}</div>`;
+const empty = (id, text = S.noData) => {
+    $(id).innerHTML = `<div class="empty">${text}</div>`;
 };
+
+const showCard = (id, visible) =>
+    $(id).closest(".card").classList.toggle("hidden", !visible);
 
 const niceStep = (range) => {
     let step = range / 4;
     const p = 10 ** Math.floor(Math.log10(step || 1));
     return [1, 2, 2.5, 5, 10].find(k => k * p >= step) * p;
 };
-
 
 const scaleY = (min, max) => {
     const step = niceStep(max - min);
@@ -3975,10 +3891,12 @@ const scaleY = (min, max) => {
     return {lo, hi, ticks};
 };
 
+// Fractional steps (0.5, 2.5) get one decimal, otherwise the labels repeat
 const tickFormat = (ticks) => {
     const max = Math.max(...ticks.map(Math.abs));
-    if (max >= 10000) return i => `${fmt(i / 1000)}k`;
-    return i => fmt(i, max < 10 ? 1 : 0);
+    const step = ticks[1] - ticks[0];
+    if (max >= 10000) return i => `${fmt(i / 1000, Number.isInteger(step / 1000) ? 0 : 1)}k`;
+    return i => fmt(i, Number.isInteger(step) ? 0 : 1);
 };
 
 const frame = (id, height = CHART_HEIGHT) => {
@@ -4061,6 +3979,24 @@ const normalTips = (normal, decimals, unit, label) => normal == null
 const normalLegend = (normal, label) =>
     normal == null ? [] : [{label, color: "--line", kind: "dash"}];
 
+// Smooth curve through the points that never overshoots them (monotone cubic)
+const smoothPath = (points) => {
+    const slopes = points.slice(1).map(([x, y], i) => (y - points[i][1]) / (x - points[i][0]));
+    const tangents = points.map((_, i) => {
+        const a = slopes[i ? i - 1 : 0];
+        const b = i < slopes.length ? slopes[i] : a;
+        return a * b <= 0 ? 0 : Math.sign(a) * Math.min(2 * Math.abs(a), 2 * Math.abs(b), Math.abs(a + b) / 2);
+    });
+    return points
+        .map(([x, y], i) => {
+            if (!i) return `M${x},${y}`;
+            const [px, py] = points[i - 1];
+            const h = (x - px) / 3;
+            return `C${px + h},${py + tangents[i - 1] * h} ${x - h},${y - tangents[i] * h} ${x},${y}`;
+        })
+        .join("");
+};
+
 const renderLine = (
     id,
     buckets,
@@ -4087,23 +4023,20 @@ const renderLine = (
 
     const paths = series
         .map((s) => {
-            let d = "";
-            let open = false;
+            // Unbroken runs of values; a lone value has no line, so it is a dot
+            const runs = [];
             const dots = [];
             s.values.forEach((v, i) => {
-                if (v == null) {
-                    open = false;
-                    return;
-                }
-                d += `${open ? "L" : "M"}${x(i)},${y(v)}`;
-                const isolated = s.values[i - 1] == null && s.values[i + 1] == null;
-                if (!s.thin && (isolated || i === s.values.length - 1 || s.values[i + 1] == null)) {
-                    dots.push(i);
-                }
-                open = true;
+                if (v == null) return;
+                if (s.values[i - 1] == null) runs.push([]);
+                runs.at(-1).push([x(i), y(v)]);
+                const lone = s.values[i - 1] == null && s.values[i + 1] == null;
+                if (s.points || (!s.thin && lone)) dots.push(i);
             });
+            const d = runs.map(smoothPath).join("");
+            // points: every value is a dot, without a line
             return (
-                `<path class="series ${s.dash ? "dash" : ""} ${s.thin ? "thin" : ""}" d="${d}" style="stroke:var(${s.color})"></path>` +
+                (s.points ? "" : `<path class="series ${s.thin ? "thin" : ""}" d="${d}" style="stroke:var(${s.color})"></path>`) +
                 dots.map(i => `<circle class="dot" cx="${x(i)}" cy="${y(s.values[i])}" r="4" style="fill:var(${s.color})"></circle>`).join("")
             );
         })
@@ -4132,9 +4065,10 @@ const renderLine = (
             ...series.map((s) => ({
                 label: s.label,
                 color: s.color,
-                kind: s.dash ? "dash" : "line",
+                kind: s.points ? "dot" : "line",
             })),
-            ...normalLegend(normal.value, normal.label || S.norm),
+            // A normal line without its own label (100% of the norm) needs no legend item
+            ...(normal.label ? normalLegend(normal.value, normal.label) : []),
         ]);
 };
 
@@ -4143,79 +4077,69 @@ const stackedTotals = (data, keys) =>
         row ? keys.reduce((sum, k) => sum + (row[k] || 0), 0) : 0,
     );
 
-const setStackedTips = (id, buckets, keys, data, colors, labels, unit) =>
-    setTips(
-        id,
-        buckets.map((b, i) => ({
-            title: b.title || b.label,
-            rows: keys.map((k) => ({
-                label: labels[k],
-                value: data[i] ? `${fmt(data[i][k])} ${unit}` : "—",
-                color: colors[k],
-            })),
-        })),
-    );
-
-const stackedLegend = (keys, labels, colors) =>
-    legendHtml(
-        keys.map((k) => ({label: labels[k], color: colors[k], kind: "rect"})),
-    );
-
-const renderAreaStacked = (
+// Stacked bars; goal = {lines, text}: dashed goal levels, a legend item and a tooltip row
+const renderStackedBars = (
     id,
     buckets,
     keys,
     data,
     colors,
     labels,
-    unit = ""
+    unit = "",
+    max = null,
+    goal = null
 ) => {
     const totals = stackedTotals(data, keys);
     if (!totals.some((v) => v > 0)) return empty(id);
 
-    const scale = scaleY(0, Math.max(...totals) * 1.08);
+    const scale = scaleY(0, max || Math.max(...totals) * 1.08);
     const chart = chartFrame(id, CHART_HEIGHT, buckets, scale);
-    const {q, x, y, slot} = chart;
+    const {q, plot, x, y, slot} = chart;
+    const bw = Math.min(24, slot * 0.6);
 
-    // One filled band per key, broken at buckets without data
-    const stacks = data.map((row) => {
-        let total = 0;
-        return keys.map((k) => (total += row?.[k] || 0));
-    });
-    const runs = [];
-    let run = [];
-    data.forEach((row, i) => {
-        if (row) run.push(i);
-        else if (run.length) {
-            runs.push(run);
-            run = [];
-        }
-    });
-    if (run.length) runs.push(run);
-
-    const areas = runs
-        .flatMap((indices) =>
-            keys.map((key, j) => {
-                const first = indices[0];
-                const last = indices.at(-1);
-                const lower = (i) => y(j ? stacks[i][j - 1] : 0);
-                const top = [
-                    `${x(first) - slot / 2},${y(stacks[first][j])}`,
-                    ...indices.map((i) => `${x(i)},${y(stacks[i][j])}`),
-                    `${x(last) + slot / 2},${y(stacks[last][j])}`,
-                ];
-                const bottom = [
-                    `${x(last) + slot / 2},${lower(last)}`,
-                    ...indices.map((i) => `${x(i)},${lower(i)}`).reverse(),
-                    `${x(first) - slot / 2},${lower(first)}`,
-                ];
-                return `<path class="area" d="M${top.join("L")}L${bottom.join("L")}Z" style="fill:var(${colors[key]})"></path>`;
-            }),
-        )
+    // Only the top segment of a bar gets rounded corners
+    const bars = data
+        .map((row, i) => {
+            if (!row) return "";
+            const top = keys.findLast((k) => row[k] > 0);
+            let total = 0;
+            return keys
+                .map((k) => {
+                    if (!(row[k] > 0)) return "";
+                    const y1 = y(total + row[k]);
+                    const h = y(total) - y1;
+                    total += row[k];
+                    const x0 = x(i) - bw / 2;
+                    const d = k === top ? barPath(x0, y1, bw, h) : `M${x0},${y1}h${bw}v${h}h${-bw}Z`;
+                    return `<path d="${d}" style="fill:var(${colors[k]})"></path>`;
+                })
+                .join("");
+        })
         .join("");
 
-    setStackedTips(id, buckets, keys, data, colors, labels, unit);
-    q.innerHTML = chartSvg(chart, areas) + stackedLegend(keys, labels, colors);
+    const goalRows = goal ? [{label: S.target, value: goal.text, color: "--line"}] : [];
+    setTips(
+        id,
+        buckets.map((b, i) => ({
+            title: b.title || b.label,
+            rows: [
+                ...keys.map((k) => ({
+                    label: labels[k],
+                    value: data[i] ? `${fmt(data[i][k])} ${unit}` : "—",
+                    color: colors[k],
+                })),
+                ...goalRows,
+            ],
+        })),
+    );
+
+    const lines = goal ? goal.lines.map((v) => normalLine(plot, y, v)).join("") : "";
+    q.innerHTML =
+        chartSvg(chart, bars + lines) +
+        legendHtml([
+            ...keys.map((k) => ({label: labels[k], color: colors[k], kind: "rect"})),
+            ...(goal ? [{label: S.target, color: "--line", kind: "dash"}] : []),
+        ]);
 };
 
 const renderVBars = (
@@ -4302,8 +4226,8 @@ const renderHeatmap = (id, matrix, max) => {
                     style="${v ? `fill:var(--accent);fill-opacity:${alpha}` : ""}" data-tip="${id}:${d * 24 + hr}"></rect>`;
     }).join("")).join("");
 
-    const rows = [...S.Ws].map((w, d) =>
-        `<text class="tick" x="${left - 6}" y="${d * (ch + 2) + ch / 2}" dominant-baseline="middle" text-anchor="end">${w}</text>`,
+    const rows = [...S.Ws].map((letter, d) =>
+        `<text class="tick" x="${left - 6}" y="${d * (ch + 2) + ch / 2}" dominant-baseline="middle" text-anchor="end">${letter}</text>`,
     ).join("");
     const cols = [0, 3, 6, 9, 12, 15, 18, 21].map((hr) =>
         `<text class="tick" x="${left + hr * cell}" y="${h - 4}" dominant-baseline="auto" text-anchor="start">${hr}</text>`,
@@ -4381,13 +4305,18 @@ pages.stats.addEventListener("pointerdown", (e) => {
 window.addEventListener("scroll", hideTip, {passive: true});
 
 // ==========================================================================
-// 26. STATISTICS: 12 CHARTS
+// 26. STATISTICS: 13 CHARTS
 // ==========================================================================
 
 const setChartValue = (id, text) => {
     const q = $(id).closest(".card").querySelector(".value");
     if (q) q.textContent = text || "";
 };
+
+// Summary next to a chart title, "Б 18  Ж 38  У 44 %": an em space between groups
+// and no line break inside one
+const statsText = (groups, unit) =>
+    `${groups.map(([label, value]) => `${label}\u00a0${fmt(value)}`).join("\u2003")}\u00a0${unit}`;
 
 const setDayAverage = (id, value, unit, decimals = 0) => {
     setChartValue(
@@ -4413,19 +4342,47 @@ const averageLog = (kind, bucket) =>
         ),
     );
 
-// Calories that would need to move between macros to match the goal ratio
-const macroImbalance = (sum, goals) => {
-    const actual = Object.entries(KCAL_PER_GRAM).map(([k, f]) => sum[k] * f);
-    const target = Object.entries(KCAL_PER_GRAM).map(([k, f]) => goals[k] * f);
-    const actualTotal = actual.reduce((a, v) => a + v, 0);
-    const targetTotal = target.reduce((a, v) => a + v, 0);
-    if (!actualTotal || !targetTotal) return null;
+// Shares of protein, fat and carbs in their energy, %
+const macroShares = (s) => {
+    const kcal = Object.entries(KCAL_PER_GRAM).map(([k, f]) => [k, s[k] * f]);
+    const total = kcal.reduce((a, [, v]) => a + v, 0);
+    return total ? Object.fromEntries(kcal.map(([k, v]) => [k, (v / total) * 100])) : null;
+};
 
-    const deviation = actual.reduce(
-        (acc, v, i) => acc + Math.abs(v / actualTotal - target[i] / targetTotal),
-        0,
-    );
-    return (deviation * actualTotal) / 2;
+// Smoothed weight: an exponential moving average that evens out day-to-day water swings.
+// A weigh-in after a gap of n days moves the trend by 1 − 0.9ⁿ of the difference (10% a day).
+const weightTrends = () => {
+    let trend = null;
+    let prev = null;
+    return [...logs.weight]
+        .sort((a, b) => a.key - b.key)
+        .map(({key, value}) => {
+            const date = getKeyDate(key);
+            trend = prev
+                ? trend + (1 - 0.9 ** Math.round((date - prev) / 864e5)) * (value - trend)
+                : value;
+            prev = date;
+            return {key, trend};
+        });
+};
+
+// Foods that gave the most of nutrient k, largest first
+const topSources = (items, k) => {
+    const sources = new Map();
+    for (const {foodId, name, nutrition, grams} of items) {
+        const source = sources.get(foodId) || {name: findFood(foodId)?.[lang] || name, amount: 0};
+        source.amount += ((nutrition[k] || 0) * grams) / 100;
+        sources.set(foodId, source);
+    }
+    return [...sources.values()]
+        .filter((s) => s.amount > 0)
+        .sort((a, b) => b.amount - a.amount);
+};
+
+// Meals count, calories per meal and health score of a group of meals
+const mealGroup = (list) => {
+    const s = sumItems(list.flatMap((m) => m.items));
+    return {count: list.length, calories: s.calories / list.length, health: s.healthScore};
 };
 
 const MACRO_COLORS = {protein: "--blue", fat: "--yellow", carbs: "--green"};
@@ -4442,6 +4399,93 @@ const NUTRIENT_COLORS = {
     salt: "--blue",
     satFat: "--yellow",
 };
+const DAILY_CHARTS = ["water-chart", "weight-chart", "sleep-chart", "steps-chart"];
+
+// Water, weight, sleep and steps: daily logs, so not for a single day
+const renderLogCharts = (buckets) => {
+    /* Water */
+    const water = buckets.map((b) => averageLog("water", b));
+    renderVBars(
+        "water-chart",
+        buckets,
+        [{values: water, color: "--blue", label: S.water}],
+        person.targets.water,
+        S.ml,
+        0,
+        140,
+    );
+    setDayAverage("water-chart", average(water), S.ml);
+
+    /* Weight: real weigh-ins, the smoothed trend and the forecast from calories */
+    const weighIns = buckets.map((b) => averageLog("weight", b));
+    const trends = weightTrends();
+    const lastWeighIn = trends.length ? trends.at(-1).key : 0;
+    const lastDayKey = (b) => getDateKey(addDays(b.end, -1));
+    // The trend runs from the first weigh-in to the last one, not beyond
+    const trend = buckets.map((b) => {
+        const key = Math.min(lastDayKey(b), lastWeighIn);
+        const t = trends.findLast((w) => w.key <= key);
+        return t && key >= getDateKey(b.start) ? t.trend : null;
+    });
+    // Weight if the whole energy balance went into body mass: 7700 kcal ≈ 1 kg.
+    // Starts from the trend; days without records count as maintenance.
+    const from = trend.findIndex((v) => v != null);
+    const fromDate = from < 0 ? null : addDays(getKeyDate(Math.min(lastDayKey(buckets[from]), lastWeighIn)), 1);
+    const maintenance = getGoals(person).calories;
+    const forecast = buckets.map((b, i) => {
+        if (from < 0 || i < from || b.start > new Date()) return null;
+        const balance = pastDays(fromDate, b.end)
+            .map(dayCalories)
+            .filter((v) => v != null)
+            .reduce((a, v) => a + v - maintenance, 0);
+        return trend[from] + balance / 7700;
+    });
+    renderLine(
+        "weight-chart",
+        buckets,
+        [
+            {values: weighIns, color: "--red", label: S.weighIns, points: true},
+            {values: trend, color: "--red", label: S.trend, thin: true},
+            {values: forecast, color: "--help", label: S.forecast, thin: true},
+        ],
+        {},
+        true,
+        S.kg,
+        1,
+    );
+    const known = trend.filter((v) => v != null);
+    const change = known.length >= 2 ? known.at(-1) - known[0] : null;
+    setChartValue(
+        "weight-chart",
+        change == null ? "" : `${change > 0 ? "+" : ""}${fmt(change, 1)} ${S.kg}`,
+    );
+
+    /* Sleep */
+    const sleep = buckets.map((b) => averageLog("sleep", b));
+    renderVBars(
+        "sleep-chart",
+        buckets,
+        [{values: sleep, color: "--green", label: S.sleep}],
+        person.targets.sleep,
+        S.h,
+        1,
+        140,
+    );
+    setDayAverage("sleep-chart", average(sleep), S.h, 1);
+
+    /* Steps */
+    const steps = buckets.map((b) => averageLog("steps", b));
+    renderVBars(
+        "steps-chart",
+        buckets,
+        [{values: steps, color: "--yellow", label: S.steps}],
+        person.targets.steps,
+        "",
+        0,
+        140,
+    );
+    setDayAverage("steps-chart", average(steps), S.st);
+};
 
 const renderStats = () => {
     hideTip();
@@ -4450,12 +4494,12 @@ const renderStats = () => {
     const sums = buckets.map(aggregate);
     const days = pastDays(start, end);
     const logged = days.filter((d) => getMeals(getDateKey(d)).length);
+    const loggedSums = logged.map((d) => sumMeals(getDateKey(d)));
     const rangeMeals = meals.filter(
         (m) => m.eaten >= start && m.eaten < end && m.eaten <= Date.now(),
     );
+    const rangeItems = rangeMeals.flatMap((m) => m.items);
     const field = (k) => sums.map((s) => (s?.[k] == null ? null : s[k]));
-    const dayBuckets =
-        period === DAY ? [{label: getDateText(start), start, end}] : buckets;
 
     /* Calories */
     const calories =
@@ -4472,45 +4516,51 @@ const renderStats = () => {
     ];
     renderLine("calories-chart", buckets, series, {value: person.goals.calories, label: S.target}, false, S.kcal);
 
-    const averageCalories = average(logged.map(dayCalories));
+    const averageCalories = average(loggedSums.map((s) => s.calories));
     setDayAverage("calories-chart", averageCalories, S.kcal);
 
-    /* PFC */
-    const macroKeys = ["protein", "fat", "carbs"];
-    renderAreaStacked(
-        "macros-chart", buckets, macroKeys, sums,
-        MACRO_COLORS, {protein: S.protein, fat: S.fat, carbs: S.carbs}, S.g
+    /* Macros: shares of energy against the goal ratio */
+    const macroKeys = Object.keys(KCAL_PER_GRAM);
+    const sharesText = (shares) => statsText(macroKeys.map((k) => [S[k][0], shares[k]]), "%");
+    const goalShares = macroShares(person.goals);
+    renderStackedBars(
+        "macros-chart", buckets, macroKeys, sums.map((s) => s && macroShares(s)),
+        MACRO_COLORS, {protein: S.protein, fat: S.fat, carbs: S.carbs}, "%", 100,
+        {lines: [goalShares.protein, goalShares.protein + goalShares.fat], text: sharesText(goalShares)},
     );
-    const macroDays = logged
-        .map((d) => sumMeals(getDateKey(d)))
-        .filter(Boolean);
-    const macroAverages = macroKeys.map((k) =>
-        average(macroDays.map((day) => day[k])),
+    const averageShares = Object.fromEntries(
+        macroKeys.map((k) => [k, average(loggedSums.map((s) => macroShares(s)?.[k]))]),
     );
-    const macroText = macroKeys
-        .map((k, i) => `${S[k][0]} ${fmt(macroAverages[i])}`)
-        .join(" · ");
-    setChartValue("macros-chart", logged.length ? `${macroText} ${S.g}` : "");
+    setChartValue("macros-chart", logged.length ? sharesText(averageShares) : "");
 
-    /* PFC imbalance */
-    const daySums = dayBuckets.map(aggregateDays);
-    const imbalance = daySums.map((s) => (s ? macroImbalance(s, person.goals) : null));
-    renderLine(
-        "balance-chart",
-        dayBuckets,
-        [{values: imbalance, color: "--yellow", label: S.macroImbalance}],
-        {},
-        false,
-        S.kcal,
-    );
-    const averageImbalance = average(imbalance);
-    setChartValue(
-        "balance-chart",
-        averageImbalance == null ? "" : `${fmt(averageImbalance)} ${S.kcal}`,
+    /* Top sources of the chosen nutrient */
+    const sources = topSources(rangeItems, sourceKey);
+    const sourceUnit = sourceKey === "calories" ? S.kcal : S.g;
+    const sourceDecimals = sourceKey === "calories" ? 0 : 1;
+    const sourceTotal = sources.reduce((a, s) => a + s.amount, 0);
+    // Shares that round to 0% are noise
+    const topList = sources.filter((s) => (s.amount / sourceTotal) * 100 >= 0.5).slice(0, 7);
+    if (!topList.length) empty("sources-chart");
+    else {
+        $("sources-chart").innerHTML = `<div class="h-list">${hBarsHtml(
+            topList.map((s) => ({
+                label: `${clean(s.name)} · ${fmt(s.amount, sourceDecimals)} ${sourceUnit}`,
+                count: s.amount,
+                total: topList[0].amount,
+                text: `${fmt((s.amount / sourceTotal) * 100)}%`,
+                color: "var(--accent)",
+            })),
+        )}</div>`;
+    }
+    setDayAverage(
+        "sources-chart",
+        logged.length ? sourceTotal / logged.length : null,
+        sourceUnit,
+        sourceDecimals,
     );
 
     /* Calories by meal */
-    renderAreaStacked(
+    renderStackedBars(
         "meal-type-chart", buckets, MEAL_TYPES, sums,
         MEAL_COLORS, S.mealTypes, S.kcal
     );
@@ -4524,29 +4574,40 @@ const renderStats = () => {
     );
     const mealShares = MEAL_TYPES
         .filter((type) => mealCalories[type] > 0)
-        .map((type) =>
-            `${S.mealTypes[type][0]} ${fmt((mealCalories[type] / totalMealCalories) * 100)}`,
-        )
-        .join(" · ");
-    setChartValue("meal-type-chart", totalMealCalories ? `${mealShares} %` : "");
+        .map((type) => [S.mealTypes[type][0], (mealCalories[type] / totalMealCalories) * 100]);
+    setChartValue("meal-type-chart", totalMealCalories ? statsText(mealShares, "%") : "");
 
-    /* Water */
-    const water = dayBuckets.map(aggregateWater);
-    renderVBars(
-        "water-chart",
-        dayBuckets,
-        [{values: water, color: "--blue", label: S.water}],
-        person.targets.water,
-        S.ml,
-        0,
-        140,
-    );
-    const averageWater = average(water.filter((v) => v > 0));
-    setDayAverage("water-chart", averageWater, S.ml);
+    /* Tags: calories per meal, health score or meal count, all meals first for comparison */
+    const tagged = [...new Set(rangeMeals.flatMap((m) => m.tags))];
+    if (!tagged.length) empty("tags-chart", S.noTags);
+    else {
+        const groups = [
+            {label: S.allMeals, ...mealGroup(rangeMeals)},
+            ...tagged
+                .map((tag) => ({
+                    label: clean(tag),
+                    ...mealGroup(rangeMeals.filter((m) => m.tags.includes(tag))),
+                }))
+                .sort((a, b) => b[tagKey] - a[tagKey]),
+        ];
+        const tagText = {
+            calories: (g) => `${fmt(g.calories)} ${S.kcal}`,
+            health: (g) => fmt(g.health),
+            count: (g) => S.mealCount(g.count),
+        };
+        $("tags-chart").innerHTML = `<div class="h-list">${hBarsHtml(
+            groups.map((g) => ({
+                label: g.label,
+                count: g[tagKey],
+                total: tagKey === "health" ? 100 : Math.max(...groups.map((x) => x[tagKey])),
+                text: tagText[tagKey](g),
+                color: healthColor(g.health),
+            })),
+        )}</div>`;
+    }
 
     /* Health score */
-    const allItems = rangeMeals.flatMap((m) => m.items);
-    const averageHealth = sumItems(allItems)?.healthScore;
+    const averageHealth = sumItems(rangeItems)?.healthScore;
     renderLine(
         "health-chart",
         buckets,
@@ -4556,12 +4617,9 @@ const renderStats = () => {
     );
     setChartValue("health-chart", averageHealth == null ? "" : fmt(averageHealth));
 
-    /* Nutrients */
-    const pct = nutrientMode === "pct";
+    /* Nutrients, % of the goal */
     const nutrientSeries = NUTRIENT_CHARTS.map((k) => ({
-        values: field(k).map((v) =>
-            v == null ? null : pct ? (v / person.goals[k]) * 100 : v,
-        ),
+        values: field(k).map((v) => (v == null ? null : (v / person.goals[k]) * 100)),
         color: NUTRIENT_COLORS[k],
         label: S[k],
     }));
@@ -4569,128 +4627,47 @@ const renderStats = () => {
         "nutrient-chart",
         buckets,
         nutrientSeries,
-        {},
+        {value: 100},
         false,
-        pct ? "%" : S.g,
-        pct ? 0 : 1,
+        "%",
     );
-    const nutrientUnit = pct ? "%" : S.g;
     const nutrientStats = nutrientSeries
-        .map((nutrient) => {
-            const avg = average(nutrient.values);
-            return avg == null ? "" : `${nutrient.label[0]} ${fmt(avg)}`;
-        })
-        .filter(Boolean)
-        .join(" · ");
-    setChartValue(
-        "nutrient-chart",
-        nutrientStats ? `${nutrientStats} ${nutrientUnit}` : "",
-    );
+        .map((nutrient) => [nutrient.label[0], average(nutrient.values)])
+        .filter(([, avg]) => avg != null);
+    setChartValue("nutrient-chart", nutrientStats.length ? statsText(nutrientStats, "%") : "");
 
-    /* Weight */
-    // Weight is logged once per day, so every day bucket shows that day's value
-    const weights = buckets.map((b) =>
-        period === DAY
-            ? getValue('weight', getDateKey(b.start))
-            : average(pastDays(b.start, b.end).map((d) => getValue('weight', getDateKey(d)))),
-    );
-    const weightPoints = weights
-        .map((y, x) => ({x, y}))
-        .filter((p) => p.y != null);
-    const trend = linearRegression(weightPoints);
-    const [first, last] = [weightPoints[0]?.x, weightPoints.at(-1)?.x];
-    renderLine(
-        "weight-chart",
-        buckets,
-        [
-            {values: weights, color: "--red", label: S.weight},
-            ...(trend
-                ? [
-                    {
-                        values: buckets.map((_, i) =>
-                            i >= first && i <= last ? trend.a + trend.b * i : null,
-                        ),
-                        color: "--help",
-                        dash: true,
-                        thin: true,
-                        label: S.trend,
-                    },
-                ]
-                : []),
-        ],
-        {},
-        true,
-        S.kg,
-        1,
-    );
-    const known = weights.filter((v) => v != null);
-    const weightChange = known.length >= 2 ? known.at(-1) - known[0] : null;
-    const changeText = weightChange == null
-        ? ""
-        : `${weightChange > 0 ? "+" : ""}${fmt(weightChange, 1)} ${S.kg}`;
-    setChartValue("weight-chart", changeText);
+    /* Daily logs are not shown for a single day, the rhythm needs a month */
+    DAILY_CHARTS.forEach((id) => showCard(id, period !== DAY));
+    if (period !== DAY) renderLogCharts(buckets);
 
-    /* Sleep */
-    const sleep = dayBuckets.map((b) => averageLog("sleep", b));
-    renderVBars(
-        "sleep-chart",
-        dayBuckets,
-        [{values: sleep, color: "--green", label: S.sleep}],
-        person.targets.sleep,
-        S.h,
-        1,
-        140,
-    );
-    const averageSleep = average(sleep);
-    setDayAverage("sleep-chart", averageSleep, S.h, 1);
-
-    /* Steps */
-    const steps = dayBuckets.map((b) => averageLog("steps", b));
-    renderVBars(
-        "steps-chart",
-        dayBuckets,
-        [{values: steps, color: "--yellow", label: S.steps}],
-        person.targets.steps,
-        "",
-        0,
-        140,
-    );
-    const averageSteps = average(steps);
-    setDayAverage("steps-chart", averageSteps, S.st);
-
-    /* Rhythm */
-    const matrix = Array.from({length: 7}, () => Array(24).fill(0));
-    rangeMeals.forEach((m) => {
-        const d = new Date(m.eaten);
-        matrix[getWeekday(d)][d.getHours()] += sumItems(m.items).calories;
-    });
-    renderHeatmap("hour-heatmap", matrix, Math.max(...matrix.flat()));
+    showCard("hour-heatmap", period === MONTH);
+    if (period === MONTH) {
+        const matrix = Array.from({length: 7}, () => Array(24).fill(0));
+        rangeMeals.forEach((m) => {
+            const d = new Date(m.eaten);
+            matrix[getWeekday(d)][d.getHours()] += sumItems(m.items).calories;
+        });
+        renderHeatmap("hour-heatmap", matrix, Math.max(...matrix.flat()));
+    }
 
     /* Micronutrients */
-    const micro = Object.fromEntries(
-        MICRO_KEYS.map((k) => {
-            const values = logged
-                .map((d) => sumMeals(getDateKey(d)).micro[k])
-                .filter((v) => v != null);
-            return [
-                k,
-                values.length
-                    ? (values.reduce((a, v) => a + v, 0) /
-                        logged.length /
-                        MICRO_NORMALS[k]) *
-                    100
-                    : null,
-            ];
-        }),
-    );
     if (!logged.length) {
         empty("micro-chart");
     } else {
-        const sorted = MICRO_KEYS.map((k) => ({
-            label: S[k],
-            value: micro[k],
-        })).sort((a, b) => (b.value || 0) - (a.value || 0));
-        $("micro-chart").innerHTML = `<div class="h-list">${microBarsHtml(sorted)}</div>`;
+        const micro = Object.fromEntries(
+            MICRO_KEYS.map((k) => [k, average(loggedSums.map((s) => s.micro[k]))]),
+        );
+        const sorted = microEntries(micro).sort((a, b) => b.value - a.value);
+        // Own foods usually have no micronutrients, which lowers the totals
+        const noMicro = sumItems(
+            rangeItems.filter(
+                (i) => i.foodId >= CUSTOM_ID_START && MICRO_KEYS.every((k) => !i.micro[k]),
+            ),
+        );
+        const note = noMicro?.calories
+            ? `<div class="small help top-20">${S.microMissing(fmt((noMicro.calories / sumItems(rangeItems).calories) * 100))}</div>`
+            : "";
+        $("micro-chart").innerHTML = `<div class="h-list">${microBarsHtml(sorted)}</div>${note}`;
     }
 };
 
@@ -4720,8 +4697,13 @@ periodArea.onclick = (e) => {
     renderStats();
 };
 
-onSegment($("nutrient-mode"), "mode", (v) => {
-    nutrientMode = v;
+onChips($("source-mode"), (v) => {
+    sourceKey = v;
+    renderStats();
+});
+
+onChips($("tag-mode"), (v) => {
+    tagKey = v;
     renderStats();
 });
 
@@ -4771,4 +4753,14 @@ document.querySelectorAll("input:not([type=file])").forEach((input) => {
         calendarPages = {};
         if (page === pages.diary) renderDiary();
     });
+
+    if (navigator.serviceWorker) {
+        // Reload on an update, not on the first install
+        const hadController = !!navigator.serviceWorker.controller;
+        navigator.serviceWorker.register("sw.js", {updateViaCache: "none"});
+        navigator.serviceWorker.addEventListener(
+            "controllerchange",
+            () => hadController && location.reload(),
+        );
+    }
 })();

@@ -273,6 +273,17 @@
     </div>
 
     <div class="card">
+        <h3><span data-i18n="sources"></span><span class="value help left-10 small"></span></h3>
+        <div id="source-mode" class="chips scroll-x tabs">
+            <button class="tap chip selected" data-mode="calories" data-i18n="calories"></button>
+            <button class="tap chip" data-mode="sugar" data-i18n="sugar"></button>
+            <button class="tap chip" data-mode="salt" data-i18n="salt"></button>
+            <button class="tap chip" data-mode="satFat" data-i18n="satFat"></button>
+        </div>
+        <div class="chart" id="sources-chart"></div>
+    </div>
+
+    <div class="card">
         <h3><span data-i18n="health"></span><span class="value help small left-10"></span></h3>
         <div class="chart" id="health-chart"></div>
     </div>
@@ -303,21 +314,22 @@
     </div>
 
     <div class="card">
+        <h3 data-i18n="tags"></h3>
+        <div id="tag-mode" class="chips scroll-x tabs">
+            <button class="tap chip selected" data-mode="calories" data-i18n="calories"></button>
+            <button class="tap chip" data-mode="health" data-i18n="healthScore"></button>
+            <button class="tap chip" data-mode="count" data-i18n="meals"></button>
+        </div>
+        <div class="chart" id="tags-chart"></div>
+    </div>
+
+    <div class="card">
         <h3 data-i18n="whatTime"></h3>
         <div class="chart" id="hour-heatmap"></div>
     </div>
 
     <div class="card">
-        <h3><span data-i18n="macroImbalance"></span><span class="value help left-10 small"></span></h3>
-        <div class="chart" id="balance-chart"></div>
-    </div>
-
-    <div class="card">
         <h3><span data-i18n="nutrients"></span><span class="value help left-10 small"></span></h3>
-        <div class="segment small-segment" id="nutrient-mode" style="--n:2;--i:0">
-            <button data-mode="sum" class="active" data-i18n="gramsMode"></button>
-            <button data-mode="pct" data-i18n="percentMode"></button>
-        </div>
         <div class="chart" id="nutrient-chart"></div>
     </div>
 
@@ -522,7 +534,7 @@
             </button>
         </div>
     </div>
-    <div id="search-tabs" class="chips scroll-x"></div>
+    <div id="search-tabs" class="chips scroll-x tabs"></div>
     <div id="search-results" class="sheet-scroll"></div>
 </div>
 
@@ -694,28 +706,6 @@
 <script src="foods.js"></script>
 <script src="data.js"></script>
 <script src="script.js"></script>
-
-<script>
-    if (navigator.serviceWorker) {
-        // Перезагрузка только при обновлении, а не при первой установке
-        const hadController = !!navigator.serviceWorker.controller;
-        navigator.serviceWorker
-            .register("sw.js", {
-                scope: "./",
-                updateViaCache: "none"
-            })
-            .then((reg) => {
-                reg.update();
-                if (reg.waiting) {
-                    reg.waiting.postMessage("skipWaiting");
-                }
-                navigator.serviceWorker.addEventListener(
-                    "controllerchange",
-                    () => hadController && window.location.reload()
-                );
-            });
-    }
-</script>
 
 </body>
 </html>
