@@ -516,25 +516,30 @@ Periods: day, week (default), month; previous/next range; period change resets t
 | `macros-chart` | Stacked bars: protein/fat/carbs shares of their energy, dashed goal ratio |
 | `sources-chart` | Top 7 foods by calories/sugar/salt/satFat (`source-mode`), share of total |
 | `meal-type-chart` | Stacked bars: calories by meal type |
-| `tags-chart` | All meals and each tag by calories per meal, health score or meal count (`tag-mode`); bar color is health |
+| `tags-chart` | All meals and each tag by calories per meal, health score or meal count (`tag-mode`) |
 | `water-chart` | Water bars vs target |
 | `health-chart` | Health score and average |
 | `nutrient-chart` | Fiber/sugar/salt/satFat as % of goal, 100% goal line |
-| `weight-chart` | Weigh-ins (dots), trend, calorie forecast (gray), trend change over the range |
+| `weight-chart` | Weigh-ins (faint dots in the trend color, a thin stem to the trend shows the deviation), trend, calorie forecast (gray), trend change over the range |
 | `sleep-chart` | Sleep bars vs target |
 | `steps-chart` | Steps bars vs target |
 | `hour-heatmap` | 7×24 weekday/hour calories |
 | `micro-chart` | Micronutrient %DV bars: red < 50%, yellow < 100%, green; note on own foods without micro |
 
+- A chart of a single quantity (water, sleep, steps, health, calories outside the week) has no
+  legend. Dashed norm/goal lines have no label and no legend item: their value is in the tooltip.
 - Water, weight, sleep and steps are hidden in the day period; the heatmap is shown for the month
-  only.
+  only. A chart without data for the period (tags: without tagged meals) is hidden; the sources
+  card stays while there are meals, since it holds the nutrient switch.
 - Weight shows real weigh-ins only. The trend is an exponential moving average: a weigh-in after
   `n` days moves it by `1 − 0.9ⁿ`; it is drawn from the first weigh-in to the last one.
 - The forecast starts from the trend: `+ Σ(day calories − maintenance) / 7700` over logged days,
   where maintenance is the computed `getGoals(person).calories` (manual goals are ignored).
 
 `source-mode` picks the nutrient for sources, `tag-mode` the tag metric. Charts are SVG, responsive on resize, and use the shared hover/tap tooltip. Lines are monotone
-cubic curves: smooth, never overshooting the values; only a lone value is drawn as a dot.
+cubic curves: smooth, never overshooting the values; only a lone value is drawn as a dot. The
+calories, health and weight trend lines have a soft gradient fill below them (half as strong
+for the weight trend, whose axis does not start at zero).
 
 ## 13. Profile, Goals, Health
 

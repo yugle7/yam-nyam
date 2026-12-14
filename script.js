@@ -1447,6 +1447,7 @@ const renderPhoto = async (container, id) => {
 // ==========================================================================
 
 const renderPage = (name, withLink = true) => {
+    hideTip();
     if (page) page.classList.add("hidden");
     if (link) {
         link.classList.remove("active");
@@ -3774,6 +3775,14 @@ const shiftRange = (direction) => {
 
 /* --- Aggregation --- */
 
+const sum = (values) => values.reduce((a, v) => a + v, 0);
+
+// Average of the known values, null without them
+const average = (values) => {
+    const list = values.filter((v) => v != null);
+    return list.length ? sum(list) / list.length : null;
+};
+
 // Bucket days that have already passed
 const pastDays = (start, end) => {
     const days = [];
@@ -3784,39 +3793,23 @@ const pastDays = (start, end) => {
     return days;
 };
 
+// Goal nutrients, health score, meal count and calories by meal type of a list of meals
 const daySummaryOf = (list) => {
-    // Group items by meal type in one pass, without repeated filtering
-    const all = [];
-    const byType = {};
-    for (const m of list) {
-        all.push(...m.items);
-        if (!byType[m.type]) byType[m.type] = [];
-        byType[m.type].push(...m.items);
-    }
-    const s = sumItems(all);
+    const s = sumItems(list.flatMap((m) => m.items));
+    const typeCalories = (t) => sumItems(list.filter((m) => m.type === t).flatMap((m) => m.items))?.calories || 0;
     return {
         ...Object.fromEntries(GOAL_KEYS.map((k) => [k, s[k]])),
         health: s.healthScore,
         count: list.length,
-        ...Object.fromEntries(
-            MEAL_TYPES.map((t) => [t, byType[t] ? sumItems(byType[t]).calories : 0]),
-        ),
+        ...Object.fromEntries(MEAL_TYPES.map((t) => [t, typeCalories(t)])),
     };
 };
 
 const SUMMARY_KEYS = [...GOAL_KEYS, "health", "count", ...MEAL_TYPES];
 
-const averageSummaries = (list) => {
-    if (!list.length) return null;
-    const dst = {};
-    SUMMARY_KEYS.forEach((k) => {
-        const values = list.map((x) => x[k]).filter((v) => v != null);
-        dst[k] = values.length
-            ? values.reduce((a, v) => a + v, 0) / values.length
-            : null;
-    });
-    return dst;
-};
+const averageSummaries = (list) => list.length
+    ? Object.fromEntries(SUMMARY_KEYS.map((k) => [k, average(list.map((x) => x[k]))]))
+    : null;
 
 // Day/Week/Month at day level: the average day that has entries
 const aggregateDays = (b) =>
@@ -3864,15 +3857,13 @@ const getNormStreak = () => {
 // ==========================================================================
 
 const CHART_HEIGHT = 200;
+const BAR_HEIGHT = 140;
 const PAD = {l: 40, r: 10, t: 12, b: 24};
+// Tooltips by chart id, one per hit area: {title, rows: [{label, value, color}]}
 const chartTips = new Map();
 
-const empty = (id, text = S.noData) => {
-    $(id).innerHTML = `<div class="empty">${text}</div>`;
-};
-
-const showCard = (id, visible) =>
-    $(id).closest(".card").classList.toggle("hidden", !visible);
+// A chart without data is not shown; renderStats shows all charts again first
+const hideChart = (id) => $(id).closest(".card").classList.add("hidden");
 
 const niceStep = (range) => {
     let step = range / 4;
@@ -3899,85 +3890,61 @@ const tickFormat = (ticks) => {
     return i => fmt(i, Number.isInteger(step) ? 0 : 1);
 };
 
-const frame = (id, height = CHART_HEIGHT) => {
-    const q = $(id);
-    const w = Math.max(260, q.clientWidth || 320);
-    const plot = {x0: PAD.l, x1: w - PAD.r, y0: height - PAD.b, y1: PAD.t};
-    return {q, w, h: height, plot};
-};
+const chartWidth = (q) => Math.max(260, q.clientWidth || 320);
 
+// Plot area and scales: a slot per bucket, x is the middle of the slot
 const chartFrame = (id, height, buckets, scale) => {
-    const {q, w, h, plot} = frame(id, height);
-    const {x0, x1, y0, y1} = plot;
-    const slot = (x1 - x0) / buckets.length;
-    const {lo, hi} = scale;
+    const q = $(id);
+    const w = chartWidth(q);
+    const plot = {x0: PAD.l, x1: w - PAD.r, y0: height - PAD.b, y1: PAD.t};
+    const slot = (plot.x1 - plot.x0) / buckets.length;
     return {
-        id, q, w, h, plot, scale, buckets, slot,
-        x: i => x0 + slot * (i + 0.5),
-        y: j => y0 - ((j - lo) / (hi - lo)) * (y0 - y1)
+        id, q, w, h: height, plot, scale, buckets, slot,
+        x: (i) => plot.x0 + slot * (i + 0.5),
+        y: (v) => plot.y0 - ((v - scale.lo) / (scale.hi - scale.lo)) * (plot.y0 - plot.y1),
     };
-};
-
-const gridHtml = ({x0, x1}, {ticks}, y) => {
-    const format = tickFormat(ticks);
-    return ticks.map(j => `
-        <line class="grid" x1="${x0}" x2="${x1}" y1="${y(j)}" y2="${y(j)}"></line>
-        <text class="tick" x="${x0 - 6}" y="${y(j) + 4}" text-anchor="end">${format(j)}</text>`)
-        .join("");
-};
-
-const xLabelsHtml = (buckets, x, {y0}) => buckets.map(
-    (b, i) => `<text class="tick" x="${x(i)}" y="${y0 + 16}" text-anchor="middle">${clean(b.label)}</text>`
-).join("");
-
-const legendHtml = src => {
-    if (!src.length) return "";
-    const dst = src.map(({label, color, kind}) =>
-        `<span class="legend-item"><i class="key ${kind}" style="--color:var(${color})"></i>${label}</span>`
-    ).join("");
-    return `<div class="legend">${dst}</div>`;
-};
-
-const normalLine = ({x0, x1}, y, value) => value == null
-    ? ""
-    : `<line class="normal" x1="${x0}" x2="${x1}" y1="${y(value)}" y2="${y(value)}"></line>`;
-
-// Tip: title and lines {label, value, color}
-const setTips = (id, tips) => chartTips.set(id, tips);
-
-const hitRects = (id, n, x, {y0, y1}, slot) => {
-    let dst = "";
-    for (let i = 0; i < n; i++) {
-        dst += `<rect class="hit" data-tip="${id}:${i}" x="${x(i) - slot / 2}" y="${y1}" width="${slot}" height="${y0 - y1}"></rect>`;
-    }
-    return dst;
-};
-
-const barPath = (x, y, w, h, up = true) => {
-    if (h <= 0) return "";
-    const r = Math.min(4, h, w / 2);
-    const b = y + h;
-    return up
-        ? `M${x},${b}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${b}Z`
-        : `M${x},${y}V${b - r}Q${x},${b} ${x + r},${b}H${x + w - r}Q${x + w},${b} ${x + w},${b - r}V${y}Z`;
 };
 
 const svg = (w, h, body) =>
     `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img">${body}</svg>`;
 
-const chartSvg = ({id, w, h, plot, scale, buckets, x, y, slot}, marks) => svg(w, h,
-    gridHtml(plot, scale, y) +
-    marks +
-    xLabelsHtml(buckets, x, plot) +
-    hitRects(id, buckets.length, x, plot, slot)
-);
+// Grid with value ticks, the marks, bucket labels and a hit area per bucket for the tooltip
+const chartSvg = ({id, w, h, plot: {x0, x1, y0, y1}, scale: {ticks}, buckets, slot, x, y}, marks) => {
+    const format = tickFormat(ticks);
+    const grid = ticks.map((v) => `
+        <line class="grid" x1="${x0}" x2="${x1}" y1="${y(v)}" y2="${y(v)}"></line>
+        <text class="tick" x="${x0 - 6}" y="${y(v) + 4}" text-anchor="end">${format(v)}</text>`);
+    const labels = buckets.map((b, i) =>
+        `<text class="tick" x="${x(i)}" y="${y0 + 16}" text-anchor="middle">${clean(b.label)}</text>`);
+    const hits = buckets.map((_, i) =>
+        `<rect class="hit" data-tip="${id}:${i}" x="${x(i) - slot / 2}" y="${y1}" width="${slot}" height="${y0 - y1}"></rect>`);
+    return svg(w, h, grid.join("") + marks + labels.join("") + hits.join(""));
+};
 
-const normalTips = (normal, decimals, unit, label) => normal == null
-    ? []
-    : [{label, value: `${fmt(normal, decimals)} ${unit}`, color: "--line"}];
+const legendHtml = (items) => `<div class="legend">${items.map(({label, color, kind}) =>
+    `<span class="legend-item"><i class="key ${kind}" style="--color:var(${color})"></i>${label}</span>`).join("")}</div>`;
 
-const normalLegend = (normal, label) =>
-    normal == null ? [] : [{label, color: "--line", kind: "dash"}];
+// Dashed level of a norm or goal
+const normalLine = ({x0, x1}, y, value) => value == null
+    ? ""
+    : `<line class="normal" x1="${x0}" x2="${x1}" y1="${y(value)}" y2="${y(value)}"></line>`;
+
+// Tooltip per bucket: the values of the series, then the normal
+const seriesTips = (buckets, series, normal, format) => buckets.map((b, i) => ({
+    title: b.title,
+    rows: [
+        ...series
+            .filter((s) => s.values[i] != null)
+            .map((s) => ({label: s.label, value: format(s.values[i]), color: s.color})),
+        ...(normal.value == null ? [] : [{label: normal.label || S.norm, value: format(normal.value), color: "--line"}]),
+    ],
+}));
+
+// A bar with rounded top corners
+const barPath = (x, y, w, h) => {
+    const r = Math.min(4, h, w / 2);
+    return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+};
 
 // Smooth curve through the points that never overshoots them (monotone cubic)
 const smoothPath = (points) => {
@@ -3997,257 +3964,152 @@ const smoothPath = (points) => {
         .join("");
 };
 
-const renderLine = (
-    id,
-    buckets,
-    series,
-    normal = {},
-    auto = false,
-    unit = "",
-    decimals = 0
-) => {
+// Indexes of the values split into unbroken runs
+const valueRuns = (values) => {
+    const runs = [];
+    values.forEach((v, i) => {
+        if (v == null) return;
+        if (values[i - 1] == null) runs.push([]);
+        runs.at(-1).push(i);
+    });
+    return runs;
+};
+
+// A line series {values, color, label} with options: thin; fill: a gradient under the line
+// from this opacity down to 0; points: dots instead of the line; stems: values a thin line
+// from each dot goes to
+const seriesHtml = ({id, plot, x, y}, s, j) => {
+    const color = `var(${s.color})`;
+    const runs = valueRuns(s.values);
+    const curves = runs.map((run) => smoothPath(run.map((i) => [x(i), y(s.values[i])])));
+    const fill = `${id}-fill${j}`;
+    const area = s.fill
+        ? `<linearGradient id="${fill}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" style="stop-color:${color};stop-opacity:${s.fill}"></stop>
+            <stop offset="1" style="stop-color:${color};stop-opacity:0"></stop>
+        </linearGradient>
+        <path d="${runs.map((run, k) => `${curves[k]}L${x(run.at(-1))},${plot.y0}L${x(run[0])},${plot.y0}Z`).join("")}" style="fill:url(#${fill})"></path>`
+        : "";
+    const line = s.points
+        ? ""
+        : `<path class="series ${s.thin ? "thin" : ""}" d="${curves.join("")}" style="stroke:${color}"></path>`;
+    // A lone value has no line, so it is a dot (too small on a thin line)
+    const dots = s.points ? runs.flat() : s.thin ? [] : runs.filter((run) => run.length === 1).flat();
+    const radius = s.points ? 3.5 : 4;
+    return area + line + dots.map((i) => {
+        const cy = y(s.values[i]);
+        // The stem starts at the edge of the dot, so a dot on the line has none
+        const gap = s.stems ? y(s.stems[i]) - cy : 0;
+        const stem = Math.abs(gap) > radius
+            ? `<line class="stem" x1="${x(i)}" y1="${cy + Math.sign(gap) * radius}" x2="${x(i)}" y2="${cy + gap}" style="stroke:${color}"></line>`
+            : "";
+        return `${stem}<circle class="dot" cx="${x(i)}" cy="${cy}" r="${radius}" style="--color:${color}"></circle>`;
+    }).join("");
+};
+
+// Lines; normal = {value, label}: a dashed level; auto: the scale fits the values
+// instead of starting at 0
+const renderLine = (id, buckets, series, {normal = {}, unit = "", decimals = 0, auto = false} = {}) => {
     const values = series.flatMap((s) => s.values).filter((v) => v != null);
-    if (!values.length) return empty(id);
+    if (!values.length) return hideChart(id);
 
     const lo = auto ? Math.min(...values) : 0;
     const hi = Math.max(...values, normal.value || 0);
-    const scale = auto
-        ? scaleY(
-            lo - Math.max(0.5, (hi - lo) * 0.2),
-            hi + Math.max(0.5, (hi - lo) * 0.2),
-        )
-        : scaleY(0, hi * 1.08 || 1);
-
+    const margin = Math.max(0.5, (hi - lo) * 0.2);
+    const scale = auto ? scaleY(lo - margin, hi + margin) : scaleY(0, hi * 1.08 || 1);
     const chart = chartFrame(id, CHART_HEIGHT, buckets, scale);
-    const {q, plot, x, y} = chart;
+    const {q, plot, y} = chart;
+    const format = (v) => `${fmt(v, decimals)} ${unit}`;
+    chartTips.set(id, seriesTips(buckets, series, normal, format));
 
-    const paths = series
-        .map((s) => {
-            // Unbroken runs of values; a lone value has no line, so it is a dot
-            const runs = [];
-            const dots = [];
-            s.values.forEach((v, i) => {
-                if (v == null) return;
-                if (s.values[i - 1] == null) runs.push([]);
-                runs.at(-1).push([x(i), y(v)]);
-                const lone = s.values[i - 1] == null && s.values[i + 1] == null;
-                if (s.points || (!s.thin && lone)) dots.push(i);
-            });
-            const d = runs.map(smoothPath).join("");
-            // points: every value is a dot, without a line
-            return (
-                (s.points ? "" : `<path class="series ${s.thin ? "thin" : ""}" d="${d}" style="stroke:var(${s.color})"></path>`) +
-                dots.map(i => `<circle class="dot" cx="${x(i)}" cy="${y(s.values[i])}" r="4" style="fill:var(${s.color})"></circle>`).join("")
-            );
-        })
-        .join("");
-
-    setTips(
-        id,
-        buckets.map((b, i) => ({
-            title: b.title || b.label,
-            rows: [
-                ...series
-                    .filter((s) => s.values[i] != null)
-                    .map((s) => ({
-                        label: s.label,
-                        value: `${fmt(s.values[i], decimals)} ${unit}`,
-                        color: s.color,
-                    })),
-                ...normalTips(normal.value, decimals, unit, normal.label || S.norm),
-            ],
-        })),
-    );
-
+    // A single series is named by the chart title, so it has no legend; the normal line
+    // is in the tooltip only
     q.innerHTML =
-        chartSvg(chart, normalLine(plot, y, normal.value) + paths) +
-        legendHtml([
-            ...series.map((s) => ({
-                label: s.label,
-                color: s.color,
-                kind: s.points ? "dot" : "line",
-            })),
-            // A normal line without its own label (100% of the norm) needs no legend item
-            ...(normal.label ? normalLegend(normal.value, normal.label) : []),
-        ]);
+        chartSvg(chart, normalLine(plot, y, normal.value) + series.map((s, j) => seriesHtml(chart, s, j)).join("")) +
+        (series.length === 1
+            ? ""
+            : legendHtml(series.map((s) => ({label: s.label, color: s.color, kind: s.points ? "dot" : "line"}))));
 };
 
-const stackedTotals = (data, keys) =>
-    data.map((row) =>
-        row ? keys.reduce((sum, k) => sum + (row[k] || 0), 0) : 0,
-    );
+// Bars stacked from data[i][key]; only the top segment of a bar is rounded. max: the top
+// of the scale; goal = {lines, text}: dashed goal levels and a tooltip row
+const renderStackedBars = (id, buckets, data, keys, colors, labels, {unit = "", max, goal} = {}) => {
+    const totals = data.map((row) => (row ? sum(keys.map((k) => row[k] || 0)) : 0));
+    if (!totals.some((v) => v > 0)) return hideChart(id);
 
-// Stacked bars; goal = {lines, text}: dashed goal levels, a legend item and a tooltip row
-const renderStackedBars = (
-    id,
-    buckets,
-    keys,
-    data,
-    colors,
-    labels,
-    unit = "",
-    max = null,
-    goal = null
-) => {
-    const totals = stackedTotals(data, keys);
-    if (!totals.some((v) => v > 0)) return empty(id);
-
-    const scale = scaleY(0, max || Math.max(...totals) * 1.08);
-    const chart = chartFrame(id, CHART_HEIGHT, buckets, scale);
+    const chart = chartFrame(id, CHART_HEIGHT, buckets, scaleY(0, max || Math.max(...totals) * 1.08));
     const {q, plot, x, y, slot} = chart;
     const bw = Math.min(24, slot * 0.6);
+    const bars = data.map((row, i) => {
+        if (!row) return "";
+        const parts = keys.filter((k) => row[k] > 0);
+        const x0 = x(i) - bw / 2;
+        let total = 0;
+        return parts.map((k) => {
+            const top = y(total + row[k]);
+            const h = y(total) - top;
+            total += row[k];
+            const d = k === parts.at(-1) ? barPath(x0, top, bw, h) : `M${x0},${top}h${bw}v${h}h${-bw}Z`;
+            return `<path d="${d}" style="fill:var(${colors[k]})"></path>`;
+        }).join("");
+    }).join("");
 
-    // Only the top segment of a bar gets rounded corners
-    const bars = data
-        .map((row, i) => {
-            if (!row) return "";
-            const top = keys.findLast((k) => row[k] > 0);
-            let total = 0;
-            return keys
-                .map((k) => {
-                    if (!(row[k] > 0)) return "";
-                    const y1 = y(total + row[k]);
-                    const h = y(total) - y1;
-                    total += row[k];
-                    const x0 = x(i) - bw / 2;
-                    const d = k === top ? barPath(x0, y1, bw, h) : `M${x0},${y1}h${bw}v${h}h${-bw}Z`;
-                    return `<path d="${d}" style="fill:var(${colors[k]})"></path>`;
-                })
-                .join("");
-        })
-        .join("");
+    chartTips.set(id, buckets.map((b, i) => ({
+        title: b.title,
+        rows: [
+            ...keys.map((k) => ({label: labels[k], value: data[i] ? `${fmt(data[i][k])} ${unit}` : "—", color: colors[k]})),
+            ...(goal ? [{label: S.target, value: goal.text, color: "--line"}] : []),
+        ],
+    })));
 
-    const goalRows = goal ? [{label: S.target, value: goal.text, color: "--line"}] : [];
-    setTips(
-        id,
-        buckets.map((b, i) => ({
-            title: b.title || b.label,
-            rows: [
-                ...keys.map((k) => ({
-                    label: labels[k],
-                    value: data[i] ? `${fmt(data[i][k])} ${unit}` : "—",
-                    color: colors[k],
-                })),
-                ...goalRows,
-            ],
-        })),
-    );
-
-    const lines = goal ? goal.lines.map((v) => normalLine(plot, y, v)).join("") : "";
-    q.innerHTML =
-        chartSvg(chart, bars + lines) +
-        legendHtml([
-            ...keys.map((k) => ({label: labels[k], color: colors[k], kind: "rect"})),
-            ...(goal ? [{label: S.target, color: "--line", kind: "dash"}] : []),
-        ]);
+    const goalLines = goal ? goal.lines.map((v) => normalLine(plot, y, v)).join("") : "";
+    q.innerHTML = chartSvg(chart, bars + goalLines) +
+        legendHtml(keys.map((k) => ({label: labels[k], color: colors[k], kind: "rect"})));
 };
 
-const renderVBars = (
-    id,
-    buckets,
-    series,
-    normal = null,
-    unit = "",
-    decimals = 0,
-    height = CHART_HEIGHT,
-    legend = null
-) => {
-    const values = series.flatMap((s) => s.values).filter((v) => v != null && v !== 0);
-    if (!values.length) return empty(id);
+// Bars of one series {values, color, label}; the chart title names it, so no legend
+const renderVBars = (id, buckets, series, {normal = {}, unit = "", decimals = 0} = {}) => {
+    const values = series.values.filter((v) => v);
+    if (!values.length) return hideChart(id);
 
-    const lo = Math.min(0, ...values);
-    const hi = Math.max(0, ...values, normal || 0);
-    const scale = scaleY(lo * 1.08, hi * 1.08 || 1);
-    const chart = chartFrame(id, height, buckets, scale);
+    const chart = chartFrame(id, BAR_HEIGHT, buckets, scaleY(0, Math.max(...values, normal.value || 0) * 1.08));
     const {q, plot, x, y, slot} = chart;
-    const bw = Math.min(24, (slot * 0.6) / series.length);
+    const bw = Math.min(24, slot * 0.6);
+    const bars = series.values.map((v, i) => v
+        ? `<path d="${barPath(x(i) - bw / 2, y(v), bw, y(0) - y(v))}" style="fill:var(${series.color})"></path>`
+        : "");
+    const format = (v) => `${fmt(v, decimals)} ${unit}`;
+    chartTips.set(id, seriesTips(buckets, [series], normal, format));
 
-    const bars = series
-        .map((s, j) =>
-            s.values
-                .map((v, i) => {
-                    if (v == null || v === 0) return "";
-                    const color = typeof s.color === "function" ? s.color(v) : s.color;
-                    const x0 =
-                        x(i) -
-                        (bw * series.length) / 2 -
-                        (series.length - 1) +
-                        j * (bw + 2);
-                    const top = Math.min(y(0), y(v));
-                    const barHeight = Math.abs(y(v) - y(0));
-                    return `<path d="${barPath(x0, top, bw, barHeight, v > 0)}" style="fill:var(${color})"></path>`;
-                })
-                .join(""),
-        )
-        .join("");
-
-    const zero = lo < 0
-        ? `<line class="axis" x1="${plot.x0}" x2="${plot.x1}" y1="${y(0)}" y2="${y(0)}"></line>`
-        : "";
-
-    setTips(
-        id,
-        buckets.map((b, i) => ({
-            title: b.title || b.label,
-            rows: [
-                ...series
-                    .filter((s) => s.values[i] != null)
-                    .map((s) => ({
-                        label: s.label,
-                        value: `${s.values[i] > 0 && lo < 0 ? "+" : ""}${fmt(s.values[i], decimals)} ${unit}`,
-                        color: typeof s.color === "function" ? s.color(s.values[i]) : s.color,
-                    })),
-                ...normalTips(normal, decimals, unit, S.norm),
-            ],
-        })),
-    );
-
-    if (!legend) {
-        legend = series.map((s) => ({label: s.label, color: s.color, kind: "rect"}));
-        if (normal != null) {
-            legend.push({label: S.norm, color: "--line", kind: "dash"});
-        }
-    }
-    q.innerHTML = chartSvg(chart, zero + bars + normalLine(plot, y, normal)) + legendHtml(legend);
+    q.innerHTML = chartSvg(chart, bars.join("") + normalLine(plot, y, normal.value));
 };
 
+// Calories by weekday and hour: square cells with a 2px gutter
 const renderHeatmap = (id, matrix, max) => {
-    if (!max) return empty(id);
+    if (!max) return hideChart(id);
     const q = $(id);
-    const w = Math.max(260, q.clientWidth || 320);
+    const w = chartWidth(q);
     const left = 16;
     const cell = (w - left - 4) / 24;
-    const ch = cell - 2; // square cell with a 2px gutter on both axes
-    const h = 7 * (ch + 2) + 20;
+    const size = cell - 2;
+    const h = 7 * (size + 2) + 20;
 
-    const cells = matrix.map((row, d) => row.map((v, hr) => {
-        const alpha = v ? Math.max(0.12, v / max) : 0;
-        return `<rect class="cell ${v ? "" : "zero"}" x="${left + hr * cell}" y="${d * (ch + 2)}" width="${cell - 2}" height="${ch}" rx="2"
-                    style="${v ? `fill:var(--accent);fill-opacity:${alpha}` : ""}" data-tip="${id}:${d * 24 + hr}"></rect>`;
-    }).join("")).join("");
-
+    const cells = matrix.map((row, d) => row.map((v, hr) =>
+        // Even a small meal stands out from the barely visible empty cells
+        `<rect class="cell ${v ? "" : "zero"}" x="${left + hr * cell}" y="${d * (size + 2)}" width="${size}" height="${size}" rx="4"
+            style="${v ? `fill:var(--accent);fill-opacity:${Math.max(0.2, v / max)}` : ""}" data-tip="${id}:${d * 24 + hr}"></rect>`,
+    ).join("")).join("");
     const rows = [...S.Ws].map((letter, d) =>
-        `<text class="tick" x="${left - 6}" y="${d * (ch + 2) + ch / 2}" dominant-baseline="middle" text-anchor="end">${letter}</text>`,
+        `<text class="tick" x="${left - 6}" y="${d * (size + 2) + size / 2}" dominant-baseline="middle" text-anchor="end">${letter}</text>`,
     ).join("");
     const cols = [0, 3, 6, 9, 12, 15, 18, 21].map((hr) =>
-        `<text class="tick" x="${left + hr * cell}" y="${h - 4}" dominant-baseline="auto" text-anchor="start">${hr}</text>`,
+        `<text class="tick" x="${left + hr * cell}" y="${h - 4}" text-anchor="start">${hr}</text>`,
     ).join("");
 
-    setTips(
-        id,
-        matrix.flatMap((row, d) =>
-            row.map((v, hr) => ({
-                title: `${S.wds[d]} ${pad(hr)}:00`,
-                rows: [
-                    {
-                        label: S.calories,
-                        value: `${fmt(v)} ${S.kcal}`,
-                        color: "--accent",
-                    },
-                ],
-            })),
-        ),
-    );
+    chartTips.set(id, matrix.flatMap((row, d) => row.map((v, hr) => ({
+        title: `${S.wds[d]} ${pad(hr)}:00`,
+        rows: [{label: S.calories, value: `${fmt(v)} ${S.kcal}`, color: "--accent"}],
+    }))));
 
     q.innerHTML = svg(w, h, cells + rows + cols);
 };
@@ -4256,40 +4118,21 @@ const renderHeatmap = (id, matrix, max) => {
 
 const showTip = (target, x, y) => {
     const [id, i] = target.dataset.tip.split(":");
-    const tip = chartTips.get(id)?.[+i];
-    if (!tip) return;
-    chartTip.replaceChildren();
-    const title = document.createElement("div");
-    title.className = "tip-title";
-    title.textContent = tip.title;
-    chartTip.appendChild(title);
-    tip.rows.forEach((r) => {
-        const row = document.createElement("div");
-        row.className = "tip-row";
-        const key = document.createElement("i");
-        key.style.setProperty("--color", `var(${r.color})`);
-        const value = document.createElement("b");
-        value.textContent = r.value;
-        const label = document.createElement("span");
-        label.textContent = r.label;
-        row.append(key, value, label);
-        chartTip.appendChild(row);
-    });
+    const {title, rows} = chartTips.get(id)[i];
+    hideTip();
+    chartTip.innerHTML = `<div class="tip-title">${title}</div>` + rows.map((r) =>
+        `<div class="tip-row"><i style="--color:var(${r.color})"></i><b>${r.value}</b><span>${r.label}</span></div>`,
+    ).join("");
     chartTip.hidden = false;
     const rect = chartTip.getBoundingClientRect();
     chartTip.style.left = `${Math.min(window.innerWidth - rect.width - 8, Math.max(8, x - rect.width / 2))}px`;
     chartTip.style.top = `${Math.max(8, y - rect.height - 16)}px`;
-    document
-        .querySelectorAll(".hovered")
-        .forEach((el) => el.classList.remove("hovered"));
     target.classList.add("hovered");
 };
 
 const hideTip = () => {
     chartTip.hidden = true;
-    document
-        .querySelectorAll(".hovered")
-        .forEach((el) => el.classList.remove("hovered"));
+    document.querySelectorAll(".hovered").forEach((el) => el.classList.remove("hovered"));
 };
 
 pages.stats.addEventListener("pointerover", (e) => {
@@ -4309,8 +4152,7 @@ window.addEventListener("scroll", hideTip, {passive: true});
 // ==========================================================================
 
 const setChartValue = (id, text) => {
-    const q = $(id).closest(".card").querySelector(".value");
-    if (q) q.textContent = text || "";
+    $(id).closest(".card").querySelector(".value").textContent = text;
 };
 
 // Summary next to a chart title, "Б 18  Ж 38  У 44 %": an em space between groups
@@ -4323,11 +4165,6 @@ const setDayAverage = (id, value, unit, decimals = 0) => {
         id,
         value == null ? "" : `${fmt(value, decimals)} ${unit} / ${S.dayShort}`,
     );
-};
-
-const average = (values) => {
-    const list = values.filter((v) => v != null);
-    return list.length ? list.reduce((a, v) => a + v, 0) / list.length : null;
 };
 
 const dayCalories = (d) => {
@@ -4345,7 +4182,7 @@ const averageLog = (kind, bucket) =>
 // Shares of protein, fat and carbs in their energy, %
 const macroShares = (s) => {
     const kcal = Object.entries(KCAL_PER_GRAM).map(([k, f]) => [k, s[k] * f]);
-    const total = kcal.reduce((a, [, v]) => a + v, 0);
+    const total = sum(kcal.map(([, v]) => v));
     return total ? Object.fromEntries(kcal.map(([k, v]) => [k, (v / total) * 100])) : null;
 };
 
@@ -4401,20 +4238,19 @@ const NUTRIENT_COLORS = {
 };
 const DAILY_CHARTS = ["water-chart", "weight-chart", "sleep-chart", "steps-chart"];
 
-// Water, weight, sleep and steps: daily logs, so not for a single day
+// Water, sleep, steps and weight: daily logs, so not for a single day
 const renderLogCharts = (buckets) => {
-    /* Water */
-    const water = buckets.map((b) => averageLog("water", b));
-    renderVBars(
-        "water-chart",
-        buckets,
-        [{values: water, color: "--blue", label: S.water}],
-        person.targets.water,
-        S.ml,
-        0,
-        140,
-    );
-    setDayAverage("water-chart", average(water), S.ml);
+    // Bars of the average day against the target
+    const logBars = (kind, color, unit, decimals = 0) => {
+        const values = buckets.map((b) => averageLog(kind, b));
+        renderVBars(`${kind}-chart`, buckets, {values, color, label: S[kind]}, {
+            normal: {value: person.targets[kind]}, unit, decimals,
+        });
+        setDayAverage(`${kind}-chart`, average(values), unit, decimals);
+    };
+    logBars("water", "--blue", S.ml);
+    logBars("sleep", "--green", S.h, 1);
+    logBars("steps", "--yellow", S.st);
 
     /* Weight: real weigh-ins, the smoothed trend and the forecast from calories */
     const weighIns = buckets.map((b) => averageLog("weight", b));
@@ -4440,51 +4276,14 @@ const renderLogCharts = (buckets) => {
             .reduce((a, v) => a + v - maintenance, 0);
         return trend[from] + balance / 7700;
     });
-    renderLine(
-        "weight-chart",
-        buckets,
-        [
-            {values: weighIns, color: "--red", label: S.weighIns, points: true},
-            {values: trend, color: "--red", label: S.trend, thin: true},
-            {values: forecast, color: "--help", label: S.forecast, thin: true},
-        ],
-        {},
-        true,
-        S.kg,
-        1,
-    );
+    renderLine("weight-chart", buckets, [
+        {values: weighIns, color: "--red", label: S.weighIns, points: true, stems: trend},
+        {values: trend, color: "--red", label: S.trend, thin: true, fill: 0.12},
+        {values: forecast, color: "--help", label: S.forecast, thin: true},
+    ], {unit: S.kg, decimals: 1, auto: true});
     const known = trend.filter((v) => v != null);
     const change = known.length >= 2 ? known.at(-1) - known[0] : null;
-    setChartValue(
-        "weight-chart",
-        change == null ? "" : `${change > 0 ? "+" : ""}${fmt(change, 1)} ${S.kg}`,
-    );
-
-    /* Sleep */
-    const sleep = buckets.map((b) => averageLog("sleep", b));
-    renderVBars(
-        "sleep-chart",
-        buckets,
-        [{values: sleep, color: "--green", label: S.sleep}],
-        person.targets.sleep,
-        S.h,
-        1,
-        140,
-    );
-    setDayAverage("sleep-chart", average(sleep), S.h, 1);
-
-    /* Steps */
-    const steps = buckets.map((b) => averageLog("steps", b));
-    renderVBars(
-        "steps-chart",
-        buckets,
-        [{values: steps, color: "--yellow", label: S.steps}],
-        person.targets.steps,
-        "",
-        0,
-        140,
-    );
-    setDayAverage("steps-chart", average(steps), S.st);
+    setChartValue("weight-chart", change == null ? "" : `${change > 0 ? "+" : ""}${fmt(change, 1)} ${S.kg}`);
 };
 
 const renderStats = () => {
@@ -4499,7 +4298,8 @@ const renderStats = () => {
         (m) => m.eaten >= start && m.eaten < end && m.eaten <= Date.now(),
     );
     const rangeItems = rangeMeals.flatMap((m) => m.items);
-    const field = (k) => sums.map((s) => (s?.[k] == null ? null : s[k]));
+    const field = (k) => sums.map((s) => s?.[k]);
+    pages.stats.querySelectorAll(".card").forEach((card) => card.classList.remove("hidden"));
 
     /* Calories */
     const calories =
@@ -4509,25 +4309,26 @@ const renderStats = () => {
             ? null
             : average(pastDays(addDays(b.start, -6), b.end).map(dayCalories));
     const series = [
-        {values: calories, color: "--red", label: S.consumed},
+        {values: calories, color: "--red", label: S.consumed, fill: 0.25},
         ...(period === WEEK
             ? [{values: buckets.map(weekAverage), color: "--green", label: S.sevenDaysAverage, thin: true}]
             : []),
     ];
-    renderLine("calories-chart", buckets, series, {value: person.goals.calories, label: S.target}, false, S.kcal);
-
-    const averageCalories = average(loggedSums.map((s) => s.calories));
-    setDayAverage("calories-chart", averageCalories, S.kcal);
+    // Without meals the running total of a day is still a line of zeros
+    if (!logged.length) hideChart("calories-chart");
+    else renderLine("calories-chart", buckets, series, {
+        normal: {value: person.goals.calories, label: S.target}, unit: S.kcal,
+    });
+    setDayAverage("calories-chart", average(loggedSums.map((s) => s.calories)), S.kcal);
 
     /* Macros: shares of energy against the goal ratio */
     const macroKeys = Object.keys(KCAL_PER_GRAM);
     const sharesText = (shares) => statsText(macroKeys.map((k) => [S[k][0], shares[k]]), "%");
     const goalShares = macroShares(person.goals);
-    renderStackedBars(
-        "macros-chart", buckets, macroKeys, sums.map((s) => s && macroShares(s)),
-        MACRO_COLORS, {protein: S.protein, fat: S.fat, carbs: S.carbs}, "%", 100,
-        {lines: [goalShares.protein, goalShares.protein + goalShares.fat], text: sharesText(goalShares)},
-    );
+    renderStackedBars("macros-chart", buckets, sums.map((s) => s && macroShares(s)), macroKeys, MACRO_COLORS, S, {
+        unit: "%", max: 100,
+        goal: {lines: [goalShares.protein, goalShares.protein + goalShares.fat], text: sharesText(goalShares)},
+    });
     const averageShares = Object.fromEntries(
         macroKeys.map((k) => [k, average(loggedSums.map((s) => macroShares(s)?.[k]))]),
     );
@@ -4537,10 +4338,11 @@ const renderStats = () => {
     const sources = topSources(rangeItems, sourceKey);
     const sourceUnit = sourceKey === "calories" ? S.kcal : S.g;
     const sourceDecimals = sourceKey === "calories" ? 0 : 1;
-    const sourceTotal = sources.reduce((a, s) => a + s.amount, 0);
+    const sourceTotal = sum(sources.map((s) => s.amount));
     // Shares that round to 0% are noise
     const topList = sources.filter((s) => (s.amount / sourceTotal) * 100 >= 0.5).slice(0, 7);
-    if (!topList.length) empty("sources-chart");
+    // The card stays for a nutrient without sources: it holds the nutrient switch
+    if (!rangeItems.length) hideChart("sources-chart");
     else {
         $("sources-chart").innerHTML = `<div class="h-list">${hBarsHtml(
             topList.map((s) => ({
@@ -4560,18 +4362,12 @@ const renderStats = () => {
     );
 
     /* Calories by meal */
-    renderStackedBars(
-        "meal-type-chart", buckets, MEAL_TYPES, sums,
-        MEAL_COLORS, S.mealTypes, S.kcal
-    );
+    renderStackedBars("meal-type-chart", buckets, sums, MEAL_TYPES, MEAL_COLORS, S.mealTypes, {unit: S.kcal});
     const mealCalories = Object.fromEntries(MEAL_TYPES.map((type) => [type, 0]));
     rangeMeals.forEach((meal) => {
         mealCalories[meal.type] += sumItems(meal.items)?.calories || 0;
     });
-    const totalMealCalories = Object.values(mealCalories).reduce(
-        (sum, value) => sum + value,
-        0,
-    );
+    const totalMealCalories = sum(Object.values(mealCalories));
     const mealShares = MEAL_TYPES
         .filter((type) => mealCalories[type] > 0)
         .map((type) => [S.mealTypes[type][0], (mealCalories[type] / totalMealCalories) * 100]);
@@ -4579,7 +4375,7 @@ const renderStats = () => {
 
     /* Tags: calories per meal, health score or meal count, all meals first for comparison */
     const tagged = [...new Set(rangeMeals.flatMap((m) => m.tags))];
-    if (!tagged.length) empty("tags-chart", S.noTags);
+    if (!tagged.length) hideChart("tags-chart");
     else {
         const groups = [
             {label: S.allMeals, ...mealGroup(rangeMeals)},
@@ -4601,20 +4397,16 @@ const renderStats = () => {
                 count: g[tagKey],
                 total: tagKey === "health" ? 100 : Math.max(...groups.map((x) => x[tagKey])),
                 text: tagText[tagKey](g),
-                color: healthColor(g.health),
+                color: "var(--accent)",
             })),
         )}</div>`;
     }
 
     /* Health score */
     const averageHealth = sumItems(rangeItems)?.healthScore;
-    renderLine(
-        "health-chart",
-        buckets,
-        [{values: field("health"), color: "--green", label: S.healthScore}],
-        {value: averageHealth, label: S.average},
-        false,
-    );
+    renderLine("health-chart", buckets, [
+        {values: field("health"), color: "--green", label: S.healthScore, fill: 0.25},
+    ], {normal: {value: averageHealth, label: S.average}});
     setChartValue("health-chart", averageHealth == null ? "" : fmt(averageHealth));
 
     /* Nutrients, % of the goal */
@@ -4623,25 +4415,18 @@ const renderStats = () => {
         color: NUTRIENT_COLORS[k],
         label: S[k],
     }));
-    renderLine(
-        "nutrient-chart",
-        buckets,
-        nutrientSeries,
-        {value: 100},
-        false,
-        "%",
-    );
+    renderLine("nutrient-chart", buckets, nutrientSeries, {normal: {value: 100}, unit: "%"});
     const nutrientStats = nutrientSeries
         .map((nutrient) => [nutrient.label[0], average(nutrient.values)])
         .filter(([, avg]) => avg != null);
     setChartValue("nutrient-chart", nutrientStats.length ? statsText(nutrientStats, "%") : "");
 
     /* Daily logs are not shown for a single day, the rhythm needs a month */
-    DAILY_CHARTS.forEach((id) => showCard(id, period !== DAY));
-    if (period !== DAY) renderLogCharts(buckets);
+    if (period === DAY) DAILY_CHARTS.forEach(hideChart);
+    else renderLogCharts(buckets);
 
-    showCard("hour-heatmap", period === MONTH);
-    if (period === MONTH) {
+    if (period !== MONTH) hideChart("hour-heatmap");
+    else {
         const matrix = Array.from({length: 7}, () => Array(24).fill(0));
         rangeMeals.forEach((m) => {
             const d = new Date(m.eaten);
@@ -4651,9 +4436,8 @@ const renderStats = () => {
     }
 
     /* Micronutrients */
-    if (!logged.length) {
-        empty("micro-chart");
-    } else {
+    if (!logged.length) hideChart("micro-chart");
+    else {
         const micro = Object.fromEntries(
             MICRO_KEYS.map((k) => [k, average(loggedSums.map((s) => s.micro[k]))]),
         );

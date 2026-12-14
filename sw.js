@@ -1,5 +1,5 @@
 const APP_PREFIX = "yamnyam";
-const CODE_VERSION = "2026-12-13.6"; // matches version in manifest.webmanifest
+const CODE_VERSION = "2026-12-14.9"; // matches version in manifest.webmanifest
 const REFS_VERSION = "5"; // bumped only when foods.js changes
 
 const STATIC_CACHE = `${APP_PREFIX}-${CODE_VERSION}`;

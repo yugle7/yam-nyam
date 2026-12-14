@@ -178,7 +178,6 @@ window.TRANSLATIONS = {
         week: "Неделя",
         month: "Месяц",
         dayShort: "день",
-        noData: "Нет данных за период",
         norm: "Норма",
         calendarNorm: (days) =>
             `${days} ${ruDays(days)} в норме по калориям`,
@@ -191,7 +190,6 @@ window.TRANSLATIONS = {
         allMeals: "Все приемы пищи",
         meals: "Приемы",
         mealCount: (n) => `${n} ${ruPlural(n, "прием", "приема", "приемов")}`,
-        noTags: "Отмечайте приемы пищи тегами, чтобы сравнить их",
         microMissing: (p) =>
             `${p}% калорий — из своих продуктов без микронутриентов, реальные значения выше`,
         average: "Среднее за период",
@@ -400,7 +398,6 @@ window.TRANSLATIONS = {
         week: "Week",
         month: "Month",
         dayShort: "day",
-        noData: "No data for the period",
         norm: "Goal",
         calendarNorm: (days) =>
             `${days} normal ${days === 1 ? "day" : "days"} in a row`,
@@ -413,7 +410,6 @@ window.TRANSLATIONS = {
         allMeals: "All meals",
         meals: "Meals",
         mealCount: (n) => `${n} ${n === 1 ? "meal" : "meals"}`,
-        noTags: "Tag your meals to compare them",
         microMissing: (p) =>
             `${p}% of calories come from your own foods without micronutrients, so real values are higher`,
         average: "Period average",

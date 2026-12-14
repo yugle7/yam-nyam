@@ -1541,11 +1541,6 @@ nav > div > button {
     opacity: 0.7;
 }
 
-.chart .axis {
-    stroke: var(--help);
-    stroke-width: 1;
-}
-
 .chart .normal {
     stroke: var(--line);
     stroke-width: 1.5;
@@ -1562,8 +1557,14 @@ nav > div > button {
 }
 
 .chart .dot {
-    stroke: var(--bg);
-    stroke-width: 2;
+    fill-opacity: 0.6;
+    fill: var(--color);
+    stroke: none;
+}
+
+.chart .stem {
+    stroke-width: 1;
+    stroke-opacity: 0.4;
 }
 
 .chart .hit {
@@ -1577,18 +1578,13 @@ nav > div > button {
     fill-opacity: 0.05;
 }
 
-.chart circle.hit.hovered {
-    stroke: var(--text);
-    stroke-width: 1;
-}
-
 .chart .cell {
     cursor: pointer;
 }
 
 .chart .cell.zero {
     fill: var(--line);
-    fill-opacity: 0.45;
+    fill-opacity: 0.2;
 }
 
 .chart .cell.hovered {
@@ -1632,20 +1628,11 @@ nav > div > button {
 }
 
 .legend .key.dot {
-    width: 8px;
-    height: 8px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
     background: var(--color);
-}
-
-.legend .key.dash {
-    width: 14px;
-    height: 2px;
-    background: repeating-linear-gradient(
-            to right,
-            var(--color) 0 5px,
-            transparent 5px 8px
-    );
+    opacity: 0.6;
 }
 
 .to {
