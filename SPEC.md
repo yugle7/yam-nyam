@@ -12,7 +12,9 @@ implementation; this document defines intent, data contracts, invariants, and sa
   `sumItems()` → diary and statistics.
 - Preserve per-100-g nutrition, item grams, custom IDs, archived-food exclusion, and local-first
   behavior.
-- Cloud foods are merged only when local foods are missing; duplicate threshold is `0.8`.
+- A confident local match is `>= CONFIDENT_MATCH` (`0.9`): below it the cloud is asked, since the
+  food may be another one with almost the same words ("гречневая каша на молоке" → "рисовая каша на
+  молоке", 0.81). The cloud duplicate check uses the same threshold.
 - Never save a meal with zero items or any `foodId == null` item.
 - Reuse existing sheets, cards, tags, icons, numeric masks, and translations.
 - Do not add frameworks, dependencies, modules, or additional JS files.
@@ -53,7 +55,7 @@ server-side meal storage.
 | `style.css` | Layout, components, themes |
 | `script.js` | State, logic, rendering |
 | `data.js` | RU/EN translations, defaults |
-| `foods.js` | Reference foods (`window.REFS`) in the `foods.jsonl` catalog format |
+| `foods.js` | Reference foods (`window.REFS`) in the format of the cloud function |
 | `sprite.svg` | Shared icons |
 | `sw.js` | Service worker/cache |
 | `manifest.webmanifest` | PWA metadata |
@@ -139,26 +141,27 @@ load local data, render today, open IndexedDB photos, garbage-collect photos, st
 - `pieceGrams` is used for piece conversion; fallback is serving grams.
 - `ingredients` is non-empty only for app-created recipes.
 - Custom/cloud IDs start at `1_000_000`.
-- Cloud foods MUST arrive in this exact shape; do not remap field names.
+- Cloud foods arrive as catalog records and are converted by `refFood()` (see section 6).
 - Archived foods are excluded from active search, favorites, and quick picks.
 
 ### Reference food record (`foods.js`)
 
-One JSON object per food, in the `foods.jsonl` catalog format, values per 100 g:
+One JSON object per food, in the format of the cloud function (section 6); values per 100 g:
 
 ```js
 {
-  id, ru, en, kind,             // ru replaces catalog name; id is referenced by meals; kind "dish", default "product"
+  id, name, kind,               // name: lowercase Russian; id is referenced by meals; kind "dish", default "product"
   nutrients: { energy, protein, fat, carbohydrate, fiber, sugar, free_sugar, fat_trans },
   vitamins: { a, c, d, e, k, b6, b12, b9 },
   minerals: { ca, fe, k, mg, zn, na },  // na mg → salt = na / 400 g
   fatty_acids: { saturated },
   sizes: { middle, piece },      // serving and piece grams
-  alternative_names: []
+  names: []                      // synonyms (ru and en) for search
 }
 ```
 
-- `refFood()` in `script.js` converts records to Food; `ru` is capitalized; `en` defaults to `ru`.
+- `refFood()` in `script.js` converts records (foods.js and cloud) to Food: capitalized `name` →
+  `ru` and `en` (no English names: the English UI shows Russian ones), `names` → `aliases`.
 - Missing keys count as `0`; other catalog keys are ignored.
 
 ### Meal and item
@@ -250,57 +253,64 @@ Limits:
 ### Request
 
 ```text
-CLOUD_FOOD_API_URL = https://functions.yandexcloud.net/GET_MEAL_FUNCTION_ID
-GET <url>?query=name1,name2
+CLOUD_FOOD_API_URL = https://functions.yandexcloud.net/d4enp13s8b7ud4jp9hgu
+GET <url>?query=<name>
 ```
 
-- One request per batch.
-- URL-encode each name, join with literal commas.
-- Remove empty/duplicate names.
+- `fetchCloudFood(name)`: one request per name, `clean()`, lowercase, URL-encoded; the names of
+  a meal are requested in parallel.
 
 ### Response
 
-JSON array of complete Food objects.
+One food in the `foods.js` record format (without id, kind), or `null` when nothing is found:
 
-- Non-array, non-2xx, invalid JSON, or network error → `[]`.
+```js
+{
+  name, names: [],
+  nutrients, vitamins, minerals, fatty_acids, sizes,
+  confidence                    // 0..1, how well the food matches the query
+  // other keys (brand, cooks, sugars, amino_acids...) are ignored
+}
+```
+
+- `confidence < 0.8` → ignored: a weak match is another food ("apple" → Fanta Apple).
+- The food must resemble the query (`resemblesQuery`): `name` or one of `names` has
+  `phraseSimilarity >= 0.8` with it or begins with it ("солянка" → "солянка городская"). The function also answers
+  a word being typed ("хинк" → асафетида via "хинг"), which this rejects.
+- Converted by `refFood({...r, names: [...names, query]})`: the query becomes a synonym so the
+  item it came from matches; kind is `product`.
+- `null`, non-2xx, invalid JSON, or network error → no food for that name.
 - Failure is silent and MUST NOT interrupt the current flow.
 
 ### Merge
 
 ```js
-mergeCloudFoods(cloudFoods):
-  active = getActiveFoods()
-  for each food:
-    if matchFood(food[lang], active).confidence >= 0.8: skip
-    food.id = nextFoodId()
-    foods.push(food)
-    active.push(food)
-  save once if anything was added
+mergeCloudFood(food):            // true when added
+  if matchFood(food[lang]).confidence >= CONFIDENT_MATCH: return false   // a local food has this name
+  food.id = nextFoodId(); foods.push(food); save; return true
 ```
-
-- Store returned food objects as-is except for the new local ID.
-- Do not convert nutrition/micro/name fields.
-- Duplicate check uses the active local list and newly added foods.
 
 ### Triggers and guards
 
 Search:
 
-- Query non-empty, no local results, not quick mode, tab `all` or `product`.
+- Query non-empty, no local match `>= CONFIDENT_MATCH`, not quick mode, tab `all` or `product`.
 - Ineligible tabs: dish, recipe, quick tabs.
 - `cloudSearchKey` prevents repeating the same `tab:query` request.
 - Reset key on open, query change, or tab change.
-- On merge success, rerender through normal local search.
+- On merge success, rerender through normal local search: the cloud food leads it.
 
 Meal:
 
-- After parse, collect unique unresolved item names.
-- One request for all names.
-- `cloudMealNames` prevents repeating the same name set.
-- `cloudToken` invalidates stale requests after parse/meal changes.
-- On merge success, rerun `applyParse()` so normal matching resolves items.
-- Loop terminates because equal name sets skip, empty name sets skip, and zero additions do not
-  trigger reparse.
+- `parseMeal` leaves a weak local match (`< CONFIDENT_MATCH`) unresolved, so it waits for the cloud, unless
+  the name is in `cloudMisses`.
+- After parse, `loadCloudItems` requests the unresolved names not in `cloudMisses`.
+- A name without a new food (none found, or a duplicate of a local one) goes to `cloudMisses`
+  and takes its weak local match; offline every name does.
+- `cloudMealNames` prevents repeating the same name set; `cloudMisses` is reset on meal open.
+- The answer is applied by `applyParse()` while the meal is open; it keeps changed items.
+- Loop terminates: every answered name either gets a food (then resolves with confidence
+  `1` via its query synonym) or joins `cloudMisses`.
 
 ## 7. Search
 
@@ -352,7 +362,7 @@ Split fragments on:
 - `and`, `with`, `и`, `с`, `со`;
 - `+`.
 
-If a whole fragment matches locally at `>= 0.9`, do not split it further.
+If a whole fragment matches locally at `>= CONFIDENT_MATCH`, do not split it further.
 
 `parseQuantity`:
 
@@ -376,12 +386,14 @@ Grams are rounded and at least 1.
 
 ### Draft items
 
-Each fragment becomes a resolved item (best local match) or unresolved red card.
+Each fragment becomes a resolved item (best local match) or unresolved red card; a weak match
+(`< CONFIDENT_MATCH`) is unresolved until the cloud answers (section 6).
 
 `applyParse` preserves by `fragment`:
 
 - same fragment → keep old item and adjusted grams;
-- old unresolved + new resolved → use new food, keep old grams and fragment;
+- old unresolved + new resolved → use new food and fragment; grams changed by the user stay,
+  others follow the food (pieces, servings);
 - otherwise → parsed item.
 
 Interactions:
@@ -705,7 +717,7 @@ stats: period, range, source-mode, tag-mode
 | `findFood` | custom first, then REFS |
 | `getActiveFoods` | active list |
 | `matchScore` / `rankFoods` / `matchFood` | matching |
-| `fetchCloudFoods` / `mergeCloudFoods` | cloud |
+| `fetchCloudFood` / `resemblesQuery` / `mergeCloudFood` | cloud |
 | `parseMeal` / `applyParse` / `loadCloudItems` | parsing |
 | `makeItem` / `sumItems` | item snapshot/aggregation |
 | `computeHealth` | health score |
@@ -724,8 +736,8 @@ stats: period, range, source-mode, tag-mode
 - Parser: `splitFragments`, `parseQuantity`, `unitOf`, `toGrams`, `applyParse`.
 - Search: `SEARCH_TABS`, `QUICK_TABS`, `searchActiveFoods`, `searchFoods`, `resultHtml`,
   `renderSearchResults`, `pickFood`.
-- Cloud: `fetchCloudFoods`, `mergeCloudFoods`, search trigger, meal trigger; preserve triggers,
-  comma batching, array response, `0.8` duplicate threshold, silent failure.
+- Cloud: `fetchCloudFood`, `resemblesQuery`, `mergeCloudFood`, search trigger, meal trigger;
+  preserve one query per request, catalog response, `CONFIDENT_MATCH`, silent failure.
 - Stats: `getRange`, `getBuckets`, chart renderers, `renderStats`.
 - Translation: both `data.js` languages; use `data-i18n*`.
 - Icons: add `<symbol>` in `sprite.svg`; use `sprite.svg#id`; no inline duplicate paths.
@@ -757,7 +769,7 @@ Complete when:
 1. Requested behavior works.
 2. Existing meal/search/parser flows still work.
 3. Local results win before cloud.
-4. Cloud duplicates are skipped at `0.8`.
+4. Cloud duplicates are skipped at `CONFIDENT_MATCH`.
 5. Unresolved meals remain blocked.
 6. Recipe totals use ingredients and yield.
 7. Diary/stats totals stay consistent.

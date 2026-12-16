@@ -136,7 +136,7 @@ const STORAGE_KEYS = [
 const REFS = window.REFS;
 const translations = window.TRANSLATIONS;
 const PHOTO_API_URL = window.PHOTO_API_URL;
-const CLOUD_FOOD_API_URL = "https://functions.yandexcloud.net/GET_MEAL_FUNCTION_ID";
+const CLOUD_FOOD_API_URL = "https://functions.yandexcloud.net/d4enp13s8b7ud4jp9hgu";
 
 // ==========================================================================
 // 3. STATE
@@ -433,12 +433,12 @@ const findFood = (id) =>
         ? null
         : foods.find((f) => f.id === id) || REFS.find((f) => f.id === id) || null;
 
-// foods.js record (foods.jsonl catalog format) → Food. Missing values count as 0.
+// foods.js or cloud record → Food. Missing values count as 0.
 const refFood = (r) => {
     const n = r.nutrients;
     const v = r.vitamins || {};
     const m = r.minerals || {};
-    const name = capitalize(r.ru);
+    const name = capitalize(r.name);
     const nutrition = {
         calories: n.energy || 0,
         protein: n.protein || 0,
@@ -470,8 +470,8 @@ const refFood = (r) => {
         id: r.id,
         kind: r.kind || "product",
         ru: name,
-        en: r.en || name,
-        aliases: r.alternative_names || [],
+        en: name,
+        aliases: r.names || [],
         nutrition,
         micro,
         ingredients: [],
@@ -627,36 +627,38 @@ const rankFoods = (query, activeFoods = getActiveFoods()) => {
 
 const matchFood = (text, activeFoods) => rankFoods(text, activeFoods)[0] || null;
 
-const fetchCloudFoods = async (names) => {
-    const queries = [...new Set(names.map(clean).filter(Boolean))];
-    if (!queries.length) return [];
+// A match taken as the food itself. Below it, the food may be another one with almost the same
+// words ("гречневая каша на молоке" → "рисовая каша на молоке", 0.81), so the cloud is asked
+const CONFIDENT_MATCH = 0.9;
+
+// The cloud answers even a word being typed ("хинк" → asafoetida, also called "хинг"), so its
+// food must match the query or begin with it ("солянка" → "солянка городская")
+const resemblesQuery = (r, query) => [r.name, ...(r.names || [])].some((n) =>
+    n.startsWith(query) || phraseSimilarity(normalizePhrase(n), normalizePhrase(query)) >= 0.8);
+
+// The cloud function finds one food by name: a record in the foods.js format with the confidence
+// of the match; null when nothing is found
+const fetchCloudFood = async (name) => {
+    const query = clean(name).toLowerCase();
     try {
-        const query = queries.map(encodeURIComponent).join(",");
-        const res = await fetch(`${CLOUD_FOOD_API_URL}?query=${query}`);
-        if (!res.ok) return [];
-        const data = await res.json();
-        return Array.isArray(data) ? data : [];
+        const res = await fetch(`${CLOUD_FOOD_API_URL}?query=${encodeURIComponent(query)}`);
+        const r = res.ok ? await res.json() : null;
+        // A weak match is another food: "apple" → Fanta Apple
+        if (!r || r.confidence < 0.8 || !resemblesQuery(r, query)) return null;
+        // The query is a synonym, so it finds the food locally from now on
+        return refFood({...r, names: [...(r.names || []), query]});
     } catch {
-        return [];
+        return null;
     }
 };
 
-const mergeCloudFoods = (cloudFoods) => {
-    const activeFoods = getActiveFoods();
-    let added = 0;
-
-    cloudFoods.forEach((food) => {
-        const match = matchFood(food[lang], activeFoods);
-        if (match && match.confidence >= 0.8) return;
-
-        food.id = nextFoodId();
-        foods.push(food);
-        activeFoods.push(food);
-        added++;
-    });
-
-    if (added) saveFoods();
-    return added;
+// Adds a cloud food unless a local one has the same name; true when added
+const mergeCloudFood = (food) => {
+    if (matchFood(food[lang])?.confidence >= CONFIDENT_MATCH) return false;
+    food.id = nextFoodId();
+    foods.push(food);
+    saveFoods();
+    return true;
 };
 
 // ==========================================================================
@@ -710,7 +712,7 @@ const splitFragments = (text) =>
         .flatMap((part) => {
             const name = clean(parseQuantity(part).name);
             const match = name ? matchFood(name) : null;
-            if (match && match.confidence >= 0.9) return [part];
+            if (match && match.confidence >= CONFIDENT_MATCH) return [part];
             return part.split(/\s+(?:и|с|со|and|with)\s+|\s*\+\s*/i);
         })
         .map(norm)
@@ -762,11 +764,13 @@ const parseMeal = (text) =>
         let {count, unit, name} = parseQuantity(fragment);
         name = clean(name);
         const match = name ? matchFood(name) : null;
-        const grams = toGrams(count, unit, match?.food);
+        // A weak match waits for the cloud, which may know the food (loadCloudItems)
+        const food = match && (match.confidence >= CONFIDENT_MATCH || cloudMisses.has(name)) ? match.food : null;
+        const grams = toGrams(count, unit, food);
 
-        if (match) {
+        if (food) {
             return {
-                ...makeItem(match.food, grams),
+                ...makeItem(food, grams),
                 fragment: norm(fragment),
             };
         }
@@ -1921,8 +1925,9 @@ let mealTags = new Set();
 let originalPhotoId = null;
 let addedPhotos = [];
 let typeTouched = false;
-let cloudToken = 0;
 let cloudMealNames = "";
+// Names the cloud does not know: they take their weak local match
+const cloudMisses = new Set();
 
 const autoType = (eaten) => {
     const h = new Date(eaten).getHours();
@@ -1948,8 +1953,8 @@ const newMeal = () => {
 };
 
 const openMeal = (m, isNew) => {
-    cloudToken++;
     cloudMealNames = "";
+    cloudMisses.clear();
     meal = m;
     mealTags = new Set(meal.tags);
     originalPhotoId = meal.photoId;
@@ -1993,7 +1998,6 @@ mealTime.onclick = () => openWhenPicker(toHour);
 /* --- Text and parsing --- */
 
 const applyParse = () => {
-    const token = ++cloudToken;
     const parsed = parseMeal(mealText.value);
     const old = meal.items.filter((i) => i.fragment != null);
     const keep = meal.items.filter((i) => i.fragment == null);
@@ -2004,24 +2008,29 @@ const applyParse = () => {
         if (!same) return item;
         used.add(same);
         if (same.foodId == null && item.foodId != null) {
-            return {...item, grams: same.grams, fragment: same.fragment};
+            // Grams the user has not changed follow the food: 3 pieces of its piece size
+            const {count, unit} = parseQuantity(same.fragment);
+            const grams = same.grams === toGrams(count, unit, null) ? item.grams : same.grams;
+            return {...item, grams, fragment: same.fragment};
         }
         return same;
     });
 
     meal.items = [...keep, ...next];
     renderItems();
-    loadCloudItems(token);
+    loadCloudItems();
 };
 
-const loadCloudItems = async (token) => {
+// Unresolved items: without a local match or with a weak one; the answer is applied by parsing
+// again, which keeps the items the user has changed
+const loadCloudItems = async () => {
     if (!meal) return;
 
     const names = [...new Set(
         meal.items
-            .filter((item) => item.foodId == null)
-            .map((item) => item.name)
-            .filter(Boolean),
+            .filter(isProblem)
+            .map((item) => item.name.toLowerCase())
+            .filter((name) => name && !cloudMisses.has(name)),
     )];
     if (!names.length) return;
 
@@ -2029,9 +2038,11 @@ const loadCloudItems = async (token) => {
     if (cloudMealNames === key) return;
     cloudMealNames = key;
 
-    const cloudFoods = await fetchCloudFoods(names);
-    if (!meal || token !== cloudToken) return;
-    if (mergeCloudFoods(cloudFoods)) applyParse();
+    const found = await Promise.all(names.map(fetchCloudFood));
+    if (!meal) return;
+    // Without a new food (none found or a duplicate of a local one) the weak match is used
+    names.forEach((name, i) => (found[i] && mergeCloudFood(found[i])) || cloudMisses.add(name));
+    applyParse();
 };
 
 const parseLater = debounce(applyParse, 400);
@@ -2390,21 +2401,22 @@ const renderSearchResults = () => {
         cloudSearchKey = "";
         return;
     }
+    // The cloud is asked when the local foods have no confident match
     if (
-        dst.length ||
         searchContext.quick ||
-        (searchTab !== "all" && searchTab !== "product")
+        (searchTab !== "all" && searchTab !== "product") ||
+        matchFood(query)?.confidence >= CONFIDENT_MATCH
     ) return;
 
     const key = `${searchTab}:${query}`;
     if (cloudSearchKey === key) return;
     cloudSearchKey = key;
-    fetchCloudFoods([query]).then((cloudFoods) => {
+    fetchCloudFood(query).then((food) => {
         if (
             searchInput.value.trim() !== query ||
             !searchSheet.classList.contains("open")
         ) return;
-        if (mergeCloudFoods(cloudFoods)) renderSearchResults();
+        if (food && mergeCloudFood(food)) renderSearchResults();
     });
 };
 
