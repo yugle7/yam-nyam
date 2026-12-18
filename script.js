@@ -56,7 +56,8 @@ const MINERAL_KEYS = [
 
 const MICRO_KEYS = [...VITAMIN_KEYS, ...MINERAL_KEYS];
 
-// FDA Daily Values; omega-3 and omega-6: adequate intake (NIH); omega-9 has none
+// FDA Daily Values; omega-3 and omega-6: adequate intake (NIH); omega-9 has none, so it gets
+// the monounsaturated fat norm of MR 2.3.1.0253-21: 10% of 2000 kcal ≈ 22 g
 const MICRO_NORMALS = {
     vitaminA: 900,
     vitaminC: 90,
@@ -72,6 +73,7 @@ const MICRO_NORMALS = {
     vitaminB12: 2.4,
     omega3: 1.6,
     omega6: 17,
+    omega9: 22,
     calcium: 1300,
     iron: 18,
     potassium: 4700,
@@ -1940,9 +1942,9 @@ closeLog.onclick = closeSheet;
 
 const RING_LENGTH = 2 * Math.PI * 28;
 
-// Micronutrients as % of the daily value; omega-9 has none
-const microEntries = (micro) =>
-    MICRO_KEYS.filter((k) => MICRO_NORMALS[k]).map((k) => ({
+// Micronutrients as % of the daily value
+const microEntries = (micro, keys = MICRO_KEYS) =>
+    keys.map((k) => ({
         label: S[k],
         value: (micro[k] / MICRO_NORMALS[k]) * 100,
     }));
@@ -1977,11 +1979,26 @@ const microBarsHtml = (entries) =>
         })),
     );
 
+// Allergens with the day's foods that have them, then vitamins and minerals
 const renderDayMicro = () => {
     const d = getDateKey(date);
     const s = sumMeals(d);
+    if (!s) return (dayMicro.innerHTML = "");
 
-    dayMicro.innerHTML = s ? microBarsHtml(microEntries(s.micro)) : '';
+    const items = getMeals(d).flatMap((m) => m.items);
+    const allergens = ALLERGENS.map((a) => {
+        const names = new Set(
+            items.filter((i) => findFood(i.foodId)?.allergens?.includes(a)).map((i) => clean(i.name)),
+        );
+        return names.size
+            ? `<div class="h-col"><div class="h-label">${S.allergenNames[a]}</div><div class="small">${[...names].join(", ")}</div></div>`
+            : "";
+    }).join("");
+
+    dayMicro.innerHTML = `
+        ${allergens && `<h3 class="caption">${S.allergens}</h3>${allergens}`}
+        <h3 class="caption">${S.vitamins}</h3>${microBarsHtml(microEntries(s.micro, VITAMIN_KEYS))}
+        <h3 class="caption">${S.minerals}</h3>${microBarsHtml(microEntries(s.micro, MINERAL_KEYS))}`;
 };
 
 // ==========================================================================
@@ -2972,7 +2989,7 @@ const PREFILLED = ["fiber", "sugar", "salt", "satFat"];
 const renderDishMicro = () => {
     [[dishVitamins, VITAMIN_KEYS], [dishMinerals, MINERAL_KEYS]].forEach(([container, keys]) => {
         container.innerHTML = keys.map((k) => {
-            const unit = microMode === "pct" && MICRO_NORMALS[k] ? "%" : S[MICRO_UNITS[k]];
+            const unit = microMode === "pct" ? "%" : S[MICRO_UNITS[k]];
             return `<label class="field">
             <span class="label">${clean(S[k])}</span>
             <span class="unit-field">
@@ -2987,7 +3004,7 @@ const renderDishMicro = () => {
         const input = $(`dish-micro-${k}`);
         dishMicroInputs[k] = input;
         const normal = MICRO_NORMALS[k];
-        const percent = microMode === "pct" && normal;
+        const percent = microMode === "pct";
         const value = dish.micro[k] || 0;
         // Two decimals: copper or manganese have hundredths of a milligram
         input.value = fmt(percent ? (value / normal) * 100 : value, 2);

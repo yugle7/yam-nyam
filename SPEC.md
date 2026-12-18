@@ -143,8 +143,8 @@ load local data, render today, open IndexedDB photos, garbage-collect photos, st
 - Nutrition is per 100 g. Keys added later are missing in older saved foods and items: they count
   as `0` (`alcohol = 0` in `computeHealth`, `|| 0` in sums).
 - Micro units: `MICRO_UNITS`; daily values: `MICRO_NORMALS` (FDA; omega-3/6 NIH adequate
-  intake). Omega-9 has no daily value: it is entered in grams and left out of %DV lists and the
-  health score.
+  intake; omega-9 has no norm of its own, so it gets the monounsaturated fat norm of
+  MR 2.3.1.0253-21: 10% of 2000 kcal ≈ 22 g).
 - `ALLERGENS`: the 14 of TR CU 022/2011 without aspartame (milk, eggs, gluten, nuts, peanuts, soy,
   fish, crustaceans, molluscs, sesame, mustard, celery, lupin, sulfites).
 - `servingGrams` is the default search portion.
@@ -452,8 +452,7 @@ Fields:
   water/alcohol/lactose, starch/cholesterol (mg)/caffeine (mg); water allows up to 5000 for
   drink servings;
 - micronutrients in amount or %DV mode, in two sections: vitamins (`VITAMIN_KEYS`, with
-  omega-3/6/9) and minerals (`MINERAL_KEYS`); two decimals (copper, manganese); omega-9 stays in
-  grams in %DV mode;
+  omega-3/6/9) and minerals (`MINERAL_KEYS`); two decimals (copper, manganese);
 - units sit inside the fields of the expanded section (`.unit-field`), localized: nutrients `S.g`
   (cholesterol, caffeine `S.mg`), micros `S[MICRO_UNITS[k]]` (`g`, `mg`, `mcg`); the
   calories/protein/fat/carbs row has none, it is too narrow for «ккал»;
@@ -532,7 +531,10 @@ Day view:
 - rings for weight/steps/sleep/water; click opens log editor;
 - meal cards show time, type, tags, names, calories, photo indicator, health bar;
 - meal click opens an editing clone;
-- daily micro bars show %DV;
+- `#day-micro` in sections: allergens (each one with the day's foods that have it, from
+  `findFood(foodId).allergens`; the section is left out when there are none), vitamins and
+  minerals (%DV bars); section titles use `.caption` (small grey capitals with a top gap), like
+  the vitamins/minerals/allergens titles of the food editor;
 - empty state when no meals.
 
 Logs:
@@ -616,7 +618,7 @@ Health score:
 
 ```text
 sugar = max(freeSugar/10, sugar/50)   // free sugar is often unknown; total sugar counts five times weaker
-microCoverage = Σ min(micro[k] / MICRO_NORMALS[k], 1)   // 24 micros with a daily value
+microCoverage = Σ min(micro[k] / MICRO_NORMALS[k], 1)   // 25 micros
 score = 100                           // per 100 g
   - 30*clamp(calories/800)
   - 80*clamp(sugar)

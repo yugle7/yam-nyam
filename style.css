@@ -221,6 +221,14 @@ body:not(.photos) .needs-photos {
     padding-left: 10px;
 }
 
+/* Section caption: small grey capitals */
+.caption {
+    padding-top: 10px;
+    font-size: 13px;
+    text-transform: uppercase;
+    color: var(--help);
+}
+
 .top-20 {
     padding-top: 20px;
 }
