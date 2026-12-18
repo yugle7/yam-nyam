@@ -184,26 +184,92 @@
             <div id="dish-micro" class="col gap-10 hidden">
                 <div class="grid-3">
                     <label class="field"><span class="label" data-i18n="fiber"></span>
-                        <input id="dish-fiber" class="input mono" inputmode="decimal"></label>
+                        <span class="unit-field">
+                            <input id="dish-fiber" class="input mono" inputmode="decimal">
+                            <span class="unit" data-i18n="g"></span>
+                        </span>
+                    </label>
                     <label class="field"><span class="label" data-i18n="sugar"></span>
-                        <input id="dish-sugar" class="input mono" inputmode="decimal"></label>
+                        <span class="unit-field">
+                            <input id="dish-sugar" class="input mono" inputmode="decimal">
+                            <span class="unit" data-i18n="g"></span>
+                        </span>
+                    </label>
                     <label class="field"><span class="label" data-i18n="salt"></span>
-                        <input id="dish-salt" class="input mono" inputmode="decimal"></label>
+                        <span class="unit-field">
+                            <input id="dish-salt" class="input mono" inputmode="decimal">
+                            <span class="unit" data-i18n="g"></span>
+                        </span>
+                    </label>
 
                     <label class="field"><span class="label" data-i18n="freeSugar"></span>
-                        <input id="dish-freeSugar" class="input mono" inputmode="decimal"></label>
+                        <span class="unit-field">
+                            <input id="dish-freeSugar" class="input mono" inputmode="decimal">
+                            <span class="unit" data-i18n="g"></span>
+                        </span>
+                    </label>
                     <label class="field"><span class="label" data-i18n="satFat"></span>
-                        <input id="dish-satFat" class="input mono" inputmode="decimal"></label>
+                        <span class="unit-field">
+                            <input id="dish-satFat" class="input mono" inputmode="decimal">
+                            <span class="unit" data-i18n="g"></span>
+                        </span>
+                    </label>
                     <label class="field"><span class="label" data-i18n="transFat"></span>
-                        <input id="dish-transFat" class="input mono" inputmode="decimal"></label>
+                        <span class="unit-field">
+                            <input id="dish-transFat" class="input mono" inputmode="decimal">
+                            <span class="unit" data-i18n="g"></span>
+                        </span>
+                    </label>
+
+                    <label class="field"><span class="label" data-i18n="water"></span>
+                        <span class="unit-field">
+                            <input id="dish-water" class="input mono" inputmode="decimal">
+                            <span class="unit" data-i18n="g"></span>
+                        </span>
+                    </label>
+                    <label class="field"><span class="label" data-i18n="alcohol"></span>
+                        <span class="unit-field">
+                            <input id="dish-alcohol" class="input mono" inputmode="decimal">
+                            <span class="unit" data-i18n="g"></span>
+                        </span>
+                    </label>
+                    <label class="field"><span class="label" data-i18n="lactose"></span>
+                        <span class="unit-field">
+                            <input id="dish-lactose" class="input mono" inputmode="decimal">
+                            <span class="unit" data-i18n="g"></span>
+                        </span>
+                    </label>
+
+                    <label class="field"><span class="label" data-i18n="starch"></span>
+                        <span class="unit-field">
+                            <input id="dish-starch" class="input mono" inputmode="decimal">
+                            <span class="unit" data-i18n="g"></span>
+                        </span>
+                    </label>
+                    <label class="field"><span class="label" data-i18n="cholesterol"></span>
+                        <span class="unit-field">
+                            <input id="dish-cholesterol" class="input mono" inputmode="decimal">
+                            <span class="unit" data-i18n="mg"></span>
+                        </span>
+                    </label>
+                    <label class="field"><span class="label" data-i18n="caffeine"></span>
+                        <span class="unit-field">
+                            <input id="dish-caffeine" class="input mono" inputmode="decimal">
+                            <span class="unit" data-i18n="mg"></span>
+                        </span>
+                    </label>
                 </div>
-                <div class="small help" data-i18n="micronutrients"></div>
                 <div class="segment" id="dish-micro-mode" style="--n:2;--i:0">
                     <button data-mode="amount" data-i18n="microAmount"></button>
                     <button data-mode="pct" data-i18n="microPercent"></button>
                 </div>
-                <div id="dish-micro-fields" class="grid-3"></div>
+                <div class="small help" data-i18n="vitamins"></div>
+                <div id="dish-vitamins" class="grid-3"></div>
+                <div class="small help" data-i18n="minerals"></div>
+                <div id="dish-minerals" class="grid-3"></div>
                 <div id="dish-micro-source" class="small help"></div>
+                <div class="small help" data-i18n="allergens"></div>
+                <div id="dish-allergens" class="chips"></div>
             </div>
 
             <div id="ingredients-block" class="col gap-10">

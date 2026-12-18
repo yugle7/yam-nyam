@@ -125,18 +125,28 @@ load local data, render today, open IndexedDB photos, garbage-collect photos, st
 {
   id, kind: "product" | "dish" | "recipe",
   ru, en, aliases: [],
-  nutrition: { calories, protein, fat, carbs, fiber, sugar, freeSugar, salt, satFat, transFat },
-  micro: { vitaminA, vitaminC, vitaminD, vitaminE, vitaminK, vitaminB6, vitaminB12,
-           folate, calcium, iron, potassium, magnesium, zinc } | null,
+  nutrition: { calories, protein, fat, carbs, fiber, sugar, freeSugar, salt, satFat, transFat,
+               water, alcohol, lactose, starch, cholesterol, caffeine },  // g; cholesterol, caffeine mg
+  micro: { vitaminA, vitaminC, vitaminD, vitaminE, vitaminK, vitaminB1, vitaminB2, vitaminB3,
+           vitaminB5, vitaminB6, folate, vitaminB12, omega3, omega6, omega9,         // VITAMIN_KEYS
+           calcium, iron, potassium, magnesium, zinc,
+           phosphorus, copper, manganese, selenium, iodine } | null,                 // MINERAL_KEYS
   ingredients: [{ foodId, grams }],
   yieldGrams: number | null,
   servingGrams, pieceGrams: number | null,
   healthScore: number | null,
-  tags: [], custom: boolean, archived: boolean
+  tags: [], allergens?: [],       // ALLERGENS keys; custom foods only
+  custom: boolean, archived: boolean
 }
 ```
 
-- Nutrition is per 100 g.
+- Nutrition is per 100 g. Keys added later are missing in older saved foods and items: they count
+  as `0` (`alcohol = 0` in `computeHealth`, `|| 0` in sums).
+- Micro units: `MICRO_UNITS`; daily values: `MICRO_NORMALS` (FDA; omega-3/6 NIH adequate
+  intake). Omega-9 has no daily value: it is entered in grams and left out of %DV lists and the
+  health score.
+- `ALLERGENS`: the 14 of TR CU 022/2011 without aspartame (milk, eggs, gluten, nuts, peanuts, soy,
+  fish, crustaceans, molluscs, sesame, mustard, celery, lupin, sulfites).
 - `servingGrams` is the default search portion.
 - `pieceGrams` is used for piece conversion; fallback is serving grams.
 - `ingredients` is non-empty only for app-created recipes.
@@ -151,10 +161,12 @@ One JSON object per food, in the format of the cloud function (section 6); value
 ```js
 {
   id, name, kind,               // name: lowercase Russian; id is referenced by meals; kind "dish", default "product"
-  nutrients: { energy, protein, fat, carbohydrate, fiber, sugar, free_sugar, fat_trans },
-  vitamins: { a, c, d, e, k, b6, b12, b9 },
-  minerals: { ca, fe, k, mg, zn, na },  // na mg → salt = na / 400 g
-  fatty_acids: { saturated },
+  nutrients: { energy, protein, fat, carbohydrate, fiber, sugar, free_sugar, fat_trans, alcohol,
+               water, lactose, starch, cholesterol, caffeine },
+  vitamins: { a, c, d, e, k, b1, b2, b3, b5, b6, b12, b9, "omega-3", "omega-6", "omega-9" },
+  minerals: { ca, fe, k, mg, zn, p, cu, mn, se, i, na },  // na mg → salt = na / 400 g
+  fatty_acids: { saturated, "omega-3", "omega-6", "omega-9" },  // cloud omega acids are here or in vitamins
+  sugars: { lactose },           // cloud records: lactose is here or in nutrients
   sizes: { middle, piece },      // serving and piece grams
   names: []                      // synonyms (ru and en) for search
 }
@@ -163,6 +175,8 @@ One JSON object per food, in the format of the cloud function (section 6); value
 - `refFood()` in `script.js` converts records (foods.js and cloud) to Food: capitalized `name` →
   `ru` and `en` (no English names: the English UI shows Russian ones), `names` → `aliases`.
 - Missing keys count as `0`; other catalog keys are ignored.
+- In `foods.js`, B1–B5, omega acids, P, Cu, Mn, Se, I, water, lactose, starch, cholesterol and
+  caffeine come from the cloud catalog record with the same name and macros (81 of 127 foods).
 
 ### Meal and item
 
@@ -434,8 +448,17 @@ Fields:
 - name (max 80), serving grams (max 5000), recipe yield (max 5000);
 - basis: per 100 g or per serving;
 - calories/protein/fat/carbs;
-- optional fiber/sugar/salt/freeSugar/satFat/transFat;
-- 13 micronutrients in amount or %DV mode;
+- optional (collapsed «More»): fiber/sugar/salt, freeSugar/satFat/transFat,
+  water/alcohol/lactose, starch/cholesterol (mg)/caffeine (mg); water allows up to 5000 for
+  drink servings;
+- micronutrients in amount or %DV mode, in two sections: vitamins (`VITAMIN_KEYS`, with
+  omega-3/6/9) and minerals (`MINERAL_KEYS`); two decimals (copper, manganese); omega-9 stays in
+  grams in %DV mode;
+- units sit inside the fields of the expanded section (`.unit-field`), localized: nutrients `S.g`
+  (cholesterol, caffeine `S.mg`), micros `S[MICRO_UNITS[k]]` (`g`, `mg`, `mcg`); the
+  calories/protein/fat/carbs row has none, it is too narrow for «ккал»;
+- allergens: chips of `ALLERGENS`, any number; a recipe gets the allergens of each added
+  ingredient (they can be unselected);
 - ingredients (recipe);
 - tags.
 
@@ -592,20 +615,23 @@ the label restores automatic values.
 Health score:
 
 ```text
-unsatFat = max(0, fat - satFat - transFat)
-microCoverage = Σ min(micro[k] / MICRO_NORMALS[k], 1)
-score = 90
-  - 10*clamp(calories/800)
-  - 30*clamp(freeSugar/10)
-  - 15*clamp(satFat/10)
-  - 20*clamp(salt/2)
-  +  8*clamp(fiber/8)
-  +  4*clamp(protein/25)
-  + 10*clamp(unsatFat/70)
-  +  5*clamp(microCoverage/3)
+sugar = max(freeSugar/10, sugar/50)   // free sugar is often unknown; total sugar counts five times weaker
+microCoverage = Σ min(micro[k] / MICRO_NORMALS[k], 1)   // 24 micros with a daily value
+score = 100                           // per 100 g
+  - 30*clamp(calories/800)
+  - 80*clamp(sugar)
+  - 35*clamp(satFat/10)
+  - 40*clamp(salt/2)
+  - (alcohol >= 1 ? 40 : 0)            // an alcoholic drink, stronger than kvass
+  - 40*clamp(alcohol/20)               // strength: beer −48, dry wine −61, spirits −80 in all
+  + 10*clamp(fiber/8)
+  + 10*clamp(protein/25)
+  + 10*clamp(microCoverage/5)
 ```
 
-Round and clamp to 0–100. `healthColor(score)` supplies the gradient.
+Foods saved before `alcohol` was added have none. Round and clamp to 0–100; `0` is a score (sweets, sausages), `null` is unknown. Saved custom foods
+and meal items get their score recomputed on load, so they follow the current formula.
+`healthColor(score)`: theme `--red` → `--yellow` (50) → `--green` (100) via `color-mix`.
 
 ## 14. Photos
 
@@ -704,8 +730,8 @@ portion: portion-title, portion-grams, portion-minus, portion-plus,
          portion-create, portion-delete, portion-confirm
 editor: dish-name, dish-kind, dish-basis, dish-serving-grams, dish-yield,
         dish-calories, dish-protein, dish-fat, dish-carbs,
-        dish-micro, dish-micro-fields, dish-micro-mode, ingredients-list,
-        add-ingredient, dish-tags, dish-save, dish-cancel
+        dish-micro, dish-micro-mode, dish-vitamins, dish-minerals, dish-allergens,
+        ingredients-list, add-ingredient, dish-tags, dish-save, dish-cancel
 stats: period, range, source-mode, tag-mode
 ```
 

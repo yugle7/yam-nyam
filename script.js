@@ -15,56 +15,107 @@ const NUTRIENT_KEYS = [
     "satFat",
     "freeSugar",
     "transFat",
+    "water",
+    "alcohol",
+    "lactose",
+    "starch",
+    "cholesterol", // mg
+    "caffeine", // mg
 ];
 
-const MICRO_KEYS = [
+const VITAMIN_KEYS = [
     "vitaminA",
     "vitaminC",
     "vitaminD",
     "vitaminE",
     "vitaminK",
+    "vitaminB1",
+    "vitaminB2",
+    "vitaminB3",
+    "vitaminB5",
     "vitaminB6",
-    "vitaminB12",
     "folate",
+    "vitaminB12",
+    "omega3",
+    "omega6",
+    "omega9",
+];
+
+const MINERAL_KEYS = [
     "calcium",
     "iron",
     "potassium",
     "magnesium",
     "zinc",
+    "phosphorus",
+    "copper",
+    "manganese",
+    "selenium",
+    "iodine",
 ];
 
-// FDA Daily Values
+const MICRO_KEYS = [...VITAMIN_KEYS, ...MINERAL_KEYS];
+
+// FDA Daily Values; omega-3 and omega-6: adequate intake (NIH); omega-9 has none
 const MICRO_NORMALS = {
     vitaminA: 900,
     vitaminC: 90,
     vitaminD: 20,
     vitaminE: 15,
     vitaminK: 120,
+    vitaminB1: 1.2,
+    vitaminB2: 1.3,
+    vitaminB3: 16,
+    vitaminB5: 5,
     vitaminB6: 1.7,
-    vitaminB12: 2.4,
     folate: 400,
+    vitaminB12: 2.4,
+    omega3: 1.6,
+    omega6: 17,
     calcium: 1300,
     iron: 18,
     potassium: 4700,
     magnesium: 420,
     zinc: 11,
+    phosphorus: 1250,
+    copper: 0.9,
+    manganese: 2.3,
+    selenium: 55,
+    iodine: 150,
 };
 
+// Keys of localized unit names (S.g, S.mg, S.mcg)
 const MICRO_UNITS = {
-    vitaminA: "µg",
+    vitaminA: "mcg",
     vitaminC: "mg",
-    vitaminD: "µg",
+    vitaminD: "mcg",
     vitaminE: "mg",
-    vitaminK: "µg",
+    vitaminK: "mcg",
+    vitaminB1: "mg",
+    vitaminB2: "mg",
+    vitaminB3: "mg",
+    vitaminB5: "mg",
     vitaminB6: "mg",
-    vitaminB12: "µg",
-    folate: "µg",
+    folate: "mcg",
+    vitaminB12: "mcg",
+    omega3: "g",
+    omega6: "g",
+    omega9: "g",
     calcium: "mg",
     iron: "mg",
     potassium: "mg",
     magnesium: "mg",
     zinc: "mg",
+    phosphorus: "mg",
+    copper: "mg",
+    manganese: "mg",
+    selenium: "mcg",
+    iodine: "mcg",
 };
+
+// TR CU 022/2011 without aspartame, which is no allergen
+const ALLERGENS = ["milk", "eggs", "gluten", "nuts", "peanuts", "soy", "fish", "crustaceans",
+    "molluscs", "sesame", "mustard", "celery", "lupin", "sulfites"];
 
 const KCAL_PER_GRAM = {protein: 4, fat: 9, carbs: 4};
 
@@ -282,7 +333,7 @@ const sumItems = (items) => {
         if (item.micro)
             MICRO_KEYS.forEach((k) => (dst.micro[k] += (item.micro[k] || 0) * g));
 
-        if (item.healthScore) {
+        if (item.healthScore != null) {
             const calories = item.nutrition.calories * g;
             weight.calories += calories;
             healthScore.calories += item.healthScore * calories;
@@ -298,36 +349,37 @@ const sumItems = (items) => {
 
 const clamp = (x, min = 0, max = 1) => Math.min(max, Math.max(min, x));
 
+// Per 100 g. Free sugar is often unknown, so total sugar counts too, five times weaker.
+// Alcohol: −40 for an alcoholic drink (from 1 g, stronger than kvass) and up to −40 for strength:
+// beer −48, dry wine −61, spirits −80. Foods saved before alcohol was added have none
 const computeHealth = (nutrition, micro = {}) => {
-    const {calories, protein, fat, fiber, freeSugar, salt, satFat, transFat} = nutrition;
-    const unsatFat = Math.max(0, fat - satFat - transFat);
+    const {calories, protein, fiber, sugar, freeSugar, salt, satFat, alcohol = 0} = nutrition;
 
-    const microCoverage = Object.entries(micro).reduce(
-        (s, [k, v]) => s + Math.min(v / MICRO_NORMALS[k], 1),
+    const microCoverage = Object.entries(MICRO_NORMALS).reduce(
+        (s, [k, normal]) => s + Math.min((micro[k] || 0) / normal, 1),
         0,
     );
 
     const s =
-        90 -
-        10 * clamp(calories / 800) -
-        30 * clamp(freeSugar / 10) -
-        15 * clamp(satFat / 10) -
-        20 * clamp(salt / 2) +
-        8 * clamp(fiber / 8) +
-        4 * clamp(protein / 25) +
-        10 * clamp(unsatFat / 70) +
-        5 * clamp(microCoverage / 3);
+        100 -
+        30 * clamp(calories / 800) -
+        80 * clamp(Math.max(freeSugar / 10, sugar / 50)) -
+        35 * clamp(satFat / 10) -
+        40 * clamp(salt / 2) -
+        (alcohol >= 1 ? 40 : 0) -
+        40 * clamp(alcohol / 20) +
+        10 * clamp(fiber / 8) +
+        10 * clamp(protein / 25) +
+        10 * clamp(microCoverage / 5);
 
     return Math.round(clamp(s, 0, 100));
 };
 
-const healthColor = (score) => {
-    const s = score / 50;
-    const r = s < 1 ? 200 : 330 - 130 * s;
-    const g = 120 + 50 * s;
-    const b = s < 1 ? 120 - 40 * s : 40 + 40 * s;
-    return `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`;
-};
+// 0 red → 50 yellow → 100 green, in theme colors
+const healthColor = (score) =>
+    score < 50
+        ? `color-mix(in oklab, var(--red), var(--yellow) ${score * 2}%)`
+        : `color-mix(in oklab, var(--yellow), var(--green) ${score * 2 - 100}%)`;
 
 const getAge = (birthdate) => {
     if (!birthdate) return 30;
@@ -438,6 +490,7 @@ const refFood = (r) => {
     const n = r.nutrients;
     const v = r.vitamins || {};
     const m = r.minerals || {};
+    const fa = r.fatty_acids || {};
     const name = capitalize(r.name);
     const nutrition = {
         calories: n.energy || 0,
@@ -448,8 +501,14 @@ const refFood = (r) => {
         sugar: n.sugar || 0,
         freeSugar: n.free_sugar || 0,
         salt: (m.na || 0) / 400, // sodium mg → salt g
-        satFat: r.fatty_acids?.saturated || 0,
+        satFat: fa.saturated || 0,
         transFat: n.fat_trans || 0,
+        water: n.water || 0,
+        alcohol: n.alcohol || 0,
+        lactose: n.lactose || r.sugars?.lactose || 0,
+        starch: n.starch || 0,
+        cholesterol: n.cholesterol || 0,
+        caffeine: n.caffeine || 0,
     };
     const micro = {
         vitaminA: v.a || 0,
@@ -457,14 +516,27 @@ const refFood = (r) => {
         vitaminD: v.d || 0,
         vitaminE: v.e || 0,
         vitaminK: v.k || 0,
+        vitaminB1: v.b1 || 0,
+        vitaminB2: v.b2 || 0,
+        vitaminB3: v.b3 || 0,
+        vitaminB5: v.b5 || 0,
         vitaminB6: v.b6 || 0,
-        vitaminB12: v.b12 || 0,
         folate: v.b9 || 0,
+        vitaminB12: v.b12 || 0,
+        // The catalog keeps omega acids in vitamins or in fatty_acids
+        omega3: v["omega-3"] || fa["omega-3"] || 0,
+        omega6: v["omega-6"] || fa["omega-6"] || 0,
+        omega9: v["omega-9"] || fa["omega-9"] || 0,
         calcium: m.ca || 0,
         iron: m.fe || 0,
         potassium: m.k || 0,
         magnesium: m.mg || 0,
         zinc: m.zn || 0,
+        phosphorus: m.p || 0,
+        copper: m.cu || 0,
+        manganese: m.mn || 0,
+        selenium: m.se || 0,
+        iodine: m.i || 0,
     };
     return {
         id: r.id,
@@ -888,22 +960,13 @@ const dishBasis = $("dish-basis");
 const dishServing = $("dish-serving-grams");
 const dishYieldField = $("dish-yield-field");
 const dishYield = $("dish-yield");
-const dishInputs = {
-    calories: $("dish-calories"),
-    protein: $("dish-protein"),
-    fat: $("dish-fat"),
-    carbs: $("dish-carbs"),
-    fiber: $("dish-fiber"),
-    sugar: $("dish-sugar"),
-    salt: $("dish-salt"),
-    satFat: $("dish-satFat"),
-    freeSugar: $("dish-freeSugar"),
-    transFat: $("dish-transFat"),
-};
+const dishInputs = Object.fromEntries(NUTRIENT_KEYS.map((k) => [k, $(`dish-${k}`)]));
 const toggleMicro = $("toggle-micro");
 const dishMicro = $("dish-micro");
 const dishMicroMode = $("dish-micro-mode");
-const dishMicroFields = $("dish-micro-fields");
+const dishVitamins = $("dish-vitamins");
+const dishMinerals = $("dish-minerals");
+const dishAllergens = $("dish-allergens");
 const dishMicroSource = $("dish-micro-source");
 const ingredientsBlock = $("ingredients-block");
 const addIngredient = $("add-ingredient");
@@ -1120,13 +1183,18 @@ const loadPerson = () => {
 
 const loadMeals = () => {
     meals = read("meals", []).filter(Boolean);
+    // Saved scores follow the current health formula
+    meals.forEach((m) => m.items.forEach((i) => i.nutrition && (i.healthScore = computeHealth(i.nutrition, i.micro))));
     sortMeals();
 };
 
 const loadFoods = () => {
     foods = read("foods", []).filter(Boolean);
-    // Earlier versions saved custom foods with the ru name only
-    foods.forEach((f) => (f.en = f.en || f.ru));
+    foods.forEach((f) => {
+        // Earlier versions saved custom foods with the ru name only
+        f.en = f.en || f.ru;
+        f.healthScore = computeHealth(f.nutrition, f.micro);
+    });
 };
 
 const loadLogs = () => {
@@ -1872,9 +1940,9 @@ closeLog.onclick = closeSheet;
 
 const RING_LENGTH = 2 * Math.PI * 28;
 
-// Micronutrients as % of the daily value
+// Micronutrients as % of the daily value; omega-9 has none
 const microEntries = (micro) =>
-    MICRO_KEYS.map((k) => ({
+    MICRO_KEYS.filter((k) => MICRO_NORMALS[k]).map((k) => ({
         label: S[k],
         value: (micro[k] / MICRO_NORMALS[k]) * 100,
     }));
@@ -2459,7 +2527,10 @@ const pickFood = (food) => {
             foodId: food.id,
             grams: food.servingGrams || DEFAULT_SERVING,
         });
+        // A recipe contains the allergens of its ingredients
+        food.allergens?.forEach((a) => dish.allergens.add(a));
         renderIngredients();
+        renderDishChips();
         return updateDish();
     }
 
@@ -2889,34 +2960,43 @@ const DISH_LIMITS = {
     satFat: {max: 100, decimals: 1},
     transFat: {max: 100, decimals: 1},
     freeSugar: {max: 100, decimals: 1},
+    water: {max: MAX_GRAMS, decimals: 1}, // a drink serving holds more than 100 g
+    alcohol: {max: 100, decimals: 1},
+    lactose: {max: 100, decimals: 1},
+    starch: {max: 100, decimals: 1},
+    cholesterol: {max: 10000, decimals: 0},
+    caffeine: {max: 10000, decimals: 0},
 };
 const PREFILLED = ["fiber", "sugar", "salt", "satFat"];
 
 const renderDishMicro = () => {
-    dishMicroFields.innerHTML = MICRO_KEYS.map((k) => {
-        const unit = microMode === "pct" ? "%" : MICRO_UNITS[k];
-        return `<label class="field">
+    [[dishVitamins, VITAMIN_KEYS], [dishMinerals, MINERAL_KEYS]].forEach(([container, keys]) => {
+        container.innerHTML = keys.map((k) => {
+            const unit = microMode === "pct" && MICRO_NORMALS[k] ? "%" : S[MICRO_UNITS[k]];
+            return `<label class="field">
             <span class="label">${clean(S[k])}</span>
             <span class="unit-field">
                 <input id="dish-micro-${k}" class="input mono" type="text" inputmode="decimal">
                 <span class="unit">${unit}</span>
             </span>
         </label>`;
-    }).join("");
+        }).join("");
+    });
 
     MICRO_KEYS.forEach((k) => {
         const input = $(`dish-micro-${k}`);
         dishMicroInputs[k] = input;
         const normal = MICRO_NORMALS[k];
-        const percent = microMode === "pct";
+        const percent = microMode === "pct" && normal;
         const value = dish.micro[k] || 0;
-        input.value = fmt(percent ? (value / normal) * 100 : value, 1);
+        // Two decimals: copper or manganese have hundredths of a milligram
+        input.value = fmt(percent ? (value / normal) * 100 : value, 2);
         input.readOnly = dish.kind === "recipe";
         input.closest(".unit-field").addEventListener(
             "click",
             () => input.focus(),
         );
-        maskNumber(input, 100000, 1);
+        maskNumber(input, 100000, 2);
         input.addEventListener("input", () => {
             const amount = parseNumber(input.value) || 0;
             dish.micro[k] = percent ? (amount / 100) * normal : amount;
@@ -2936,6 +3016,7 @@ const openDishPage = ({food = null, name = "", action}) => {
         ingredients: food ? food.ingredients.map((i) => ({...i})) : [],
         micro: {...emptyMicro(), ...food?.micro},
         tags: new Set(food?.tags),
+        allergens: new Set(food?.allergens),
     };
 
     dishName.value = food ? food[lang] : name;
@@ -2960,7 +3041,7 @@ const openDishPage = ({food = null, name = "", action}) => {
     renderDishKind();
     renderDishMicro();
     renderIngredients();
-    renderDishTags();
+    renderDishChips();
     updateDish();
 };
 
@@ -2984,7 +3065,7 @@ const closeDishPage = (food) => {
         renderDishKind();
         renderDishMicro();
         renderIngredients();
-        renderDishTags();
+        renderDishChips();
         updateDish();
         document.querySelector("#dish-page .scroll").scrollTop = recipe.scroll;
         return;
@@ -3180,16 +3261,21 @@ addIngredient.onclick = () => openSearch("ingredient");
 
 /* --- Tags and photo --- */
 
-const renderDishTags = () => {
+// Tags and allergens
+const renderDishChips = () => {
     dishTags.innerHTML = tags
         .map((tag) =>
             `<button class="tap ${dish.tags.has(tag) ? "selected" : ""}">${clean(tag)}</button>`,
         )
         .join("");
     [...dishTags.children].forEach((q, i) => (q.dataset.tag = tags[i]));
+    dishAllergens.innerHTML = ALLERGENS.map((a) =>
+        `<button class="tap ${dish.allergens.has(a) ? "selected" : ""}" data-tag="${a}">${S.allergenNames[a]}</button>`,
+    ).join("");
 };
 
 bindTagChips(dishTags, () => dish.tags);
+bindTagChips(dishAllergens, () => dish.allergens);
 
 /* --- Save --- */
 
@@ -3214,6 +3300,7 @@ dishSave.onclick = () => {
         pieceGrams: null,
         healthScore: computeHealth(r.nutrition, r.micro),
         tags: [...dish.tags],
+        allergens: [...dish.allergens],
         custom: true,
         archived: false,
     };

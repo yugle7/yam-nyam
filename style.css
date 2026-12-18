@@ -592,7 +592,7 @@ h3 {
     pointer-events: none;
 }
 
-#dish-micro-fields .unit-field {
+#dish-micro .unit-field {
     display: flex;
     align-items: center;
     overflow: hidden;
@@ -601,11 +601,11 @@ h3 {
     background: var(--head);
 }
 
-#dish-micro-fields .unit-field:focus-within {
+#dish-micro .unit-field:focus-within {
     border-color: var(--accent);
 }
 
-#dish-micro-fields .unit-field .input {
+#dish-micro .unit-field .input {
     flex: 1;
     width: auto;
     min-width: 0;
@@ -614,7 +614,7 @@ h3 {
     background: transparent;
 }
 
-#dish-micro-fields .unit {
+#dish-micro .unit {
     position: static;
     padding: 0 12px 0 4px;
     transform: none;
