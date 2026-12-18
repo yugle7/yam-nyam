@@ -115,9 +115,11 @@ const MICRO_UNITS = {
     iodine: "mcg",
 };
 
-// TR CU 022/2011 without aspartame, which is no allergen
-const ALLERGENS = ["milk", "eggs", "gluten", "nuts", "peanuts", "soy", "fish", "crustaceans",
-    "molluscs", "sesame", "mustard", "celery", "lupin", "sulfites"];
+// TR CU 022/2011 (without aspartame, which is no allergen) and other common food allergens
+const ALLERGENS = ["milk", "eggs", "lactose", "gluten", "nuts", "peanuts", "soy", "fish", "crustaceans",
+    "molluscs", "sesame", "mustard", "celery", "lupin", "sulfites", "buckwheat", "goatMilk", "peas", "kiwi",
+    "corn", "redMeat", "honey", "rice", "oats", "banana", "avocado", "quinoa", "seeds", "tuna", "chicken",
+    "pork", "beef"];
 
 const KCAL_PER_GRAM = {protein: 4, fat: 9, carbs: 4};
 
@@ -143,7 +145,8 @@ const DEFAULT_PERSON = {
     height: 175,
     weight: 70,
     activity: 1.375,
-    manual: []
+    manual: [],
+    allergens: [],
 };
 
 const LOGS = {
@@ -270,10 +273,11 @@ const round = (x, d = 0) => Math.round(x * 10 ** d) / 10 ** d;
 
 const fmt = (x, d = 0) => (x ? String(round(x, d)).replace(".", ",") : "0");
 
+// Keeps letters, digits, hyphens, percents and decimal points: «молоко 3.2%»
 const clean = (s) =>
     String(s)
         .normalize("NFKC")
-        .replace(/[^\p{L}\p{M}\p{N}\s-]/gu, " ")
+        .replace(/[^\p{L}\p{M}\p{N}\s%.,-]|[.,](?!\d)|(?<!\d)[.,]/gu, " ")
         .replace(/\s+/gu, " ")
         .trim()
         .slice(0, 100);
@@ -554,6 +558,7 @@ const refFood = (r) => {
         pieceGrams: r.sizes?.piece || null,
         healthScore: computeHealth(nutrition, micro),
         tags: [],
+        allergens: r.allergens || [],
         custom: false,
         archived: false,
     };
@@ -706,9 +711,16 @@ const matchFood = (text, activeFoods) => rankFoods(text, activeFoods)[0] || null
 const CONFIDENT_MATCH = 0.9;
 
 // The cloud answers even a word being typed ("хинк" → asafoetida, also called "хинг"), so its
-// food must match the query or begin with it ("солянка" → "солянка городская")
-const resemblesQuery = (r, query) => [r.name, ...(r.names || [])].some((n) =>
-    n.startsWith(query) || phraseSimilarity(normalizePhrase(n), normalizePhrase(query)) >= 0.8);
+// food must match the query, begin with it ("солянка" → "солянка городская") or begin with its
+// first word and have all the others ("вино 16%" → "вино десертное 16%", but not "apple" → "fanta apple")
+const resemblesQuery = (r, query) => {
+    const q = normalizePhrase(query).split(" ");
+    return [r.name, ...(r.names || [])].some((n) => {
+        const words = normalizePhrase(n).split(" ");
+        return n.startsWith(query) || (words[0] === q[0] && q.every((w) => words.includes(w))) ||
+            phraseSimilarity(words.join(" "), q.join(" ")) >= 0.8;
+    });
+};
 
 // The cloud function finds one food by name: a record in the foods.js format with the confidence
 // of the match; null when nothing is found
@@ -799,7 +811,8 @@ const parseQuantity = (fragment) => {
         .replace(/чайн\S*\s+лож\S*/gi, " чл ")
         .replace(/столов\S*\s+лож\S*/gi, " стл ");
 
-    const number = text.match(/(\d+(?:[.,]\d+)?)\s*([a-zа-я]+\.?)?/i);
+    // A whole number not followed by %: «молоко 3.2%» is a kind of milk, not 3.2 pieces
+    const number = text.match(/(\d+(?:[.,]\d+)?)(?![.,]?\d|\s*%)\s*([a-zа-я]+\.?)?/i);
     if (number) {
         const count = +number[1].replace(",", ".") || 1;
         let unit = number[2] ? unitOf(number[2]) : null;
@@ -823,6 +836,9 @@ const parseQuantity = (fragment) => {
     }
     return {count: 1, unit: "pc", name: text};
 };
+
+// Foods saved before allergens existed and unresolved items have none
+const itemAllergens = (item) => findFood(item.foodId)?.allergens || [];
 
 const makeItem = (food, grams) => ({
     foodId: food.id,
@@ -1035,6 +1051,7 @@ const heightInput = $("height");
 const weightInput = $("weight");
 const activityInput = $("activity");
 const activityLevel = $("activity-level");
+const personAllergens = $("person-allergens");
 
 const targetInput = {
     sleep: $("target-sleep"),
@@ -1179,7 +1196,8 @@ const savePerson = () => {
 };
 
 const loadPerson = () => {
-    person = read("person", {...DEFAULT_PERSON});
+    // Defaults fill keys added later, such as allergens
+    person = {...DEFAULT_PERSON, ...read("person", {})};
     updatePerson();
 };
 
@@ -1979,21 +1997,24 @@ const microBarsHtml = (entries) =>
         })),
     );
 
-// Allergens with the day's foods that have them, then vitamins and minerals
+// The day's foods with their allergens (those marked in the profile in red), then vitamins and
+// minerals
 const renderDayMicro = () => {
     const d = getDateKey(date);
     const s = sumMeals(d);
     if (!s) return (dayMicro.innerHTML = "");
 
-    const items = getMeals(d).flatMap((m) => m.items);
-    const allergens = ALLERGENS.map((a) => {
-        const names = new Set(
-            items.filter((i) => findFood(i.foodId)?.allergens?.includes(a)).map((i) => clean(i.name)),
-        );
-        return names.size
-            ? `<div class="h-col"><div class="h-label">${S.allergenNames[a]}</div><div class="small">${[...names].join(", ")}</div></div>`
-            : "";
-    }).join("");
+    // Each food once, by name
+    const foodAllergens = new Map(getMeals(d).flatMap((m) => m.items).map((i) => [clean(i.name), itemAllergens(i)]));
+    const allergenText = (a) => {
+        const label = S.allergenNames[a].toLowerCase();
+        return person.allergens.includes(a) ? `<span class="red">${label}</span>` : label;
+    };
+    const allergens = [...foodAllergens]
+        .filter(([, list]) => list.length)
+        .map(([name, list]) =>
+            `<div class="small"><span class="help">${name} —</span> ${ALLERGENS.filter((a) => list.includes(a)).map(allergenText).join(", ")}</div>`)
+        .join("");
 
     dayMicro.innerHTML = `
         ${allergens && `<h3 class="caption">${S.allergens}</h3>${allergens}`}
@@ -2240,9 +2261,11 @@ const itemHtml = (item, i) => {
     const info = n
         ? `<span class="help right">${macrosText(n, g)}</span>`
         : `<span class="red">${S.notFound}</span>`;
+    // A red name warns about the allergens marked in the profile
+    const allergic = itemAllergens(item).some((a) => person.allergens.includes(a));
     return `<div class="card-item ${isProblem(item) ? "bad" : ""}" data-i="${i}" role="button" tabindex="0">
         <div class="row gap-10">
-            <div class="name">${clean(item.name)}</div>
+            <div class="name ${allergic ? "red" : ""}">${clean(item.name)}</div>
             <div class="grams mono">${item.grams} ${S.g}</div>
         </div>
         <div class="row small mono">${info}</div>
@@ -2304,6 +2327,12 @@ const addFoodTags = (food) => {
 };
 
 // Shared tag-chip handler for meals and the product editor
+// Chips of all ALLERGENS for the food editor and the profile
+const allergenChips = (selected) =>
+    ALLERGENS.map((a) =>
+        `<button type="button" class="tap ${selected(a) ? "selected" : ""}" data-tag="${a}">${S.allergenNames[a]}</button>`,
+    ).join("");
+
 const bindTagChips = (container, getSet) =>
     container.addEventListener("click", (e) => {
         const button = e.target.closest("button");
@@ -3147,7 +3176,9 @@ const matchRef = () => {
     if (match) {
         const f = match.food;
         dish.micro = {...f.micro};
+        dish.allergens = new Set(f.allergens);
         renderDishMicro();
+        renderDishChips();
         prefill(dishServing, f.servingGrams, 0);
         PREFILLED.forEach((k) =>
             prefill(dishInputs[k], f.nutrition[k], DISH_LIMITS[k].decimals),
@@ -3286,9 +3317,7 @@ const renderDishChips = () => {
         )
         .join("");
     [...dishTags.children].forEach((q, i) => (q.dataset.tag = tags[i]));
-    dishAllergens.innerHTML = ALLERGENS.map((a) =>
-        `<button class="tap ${dish.allergens.has(a) ? "selected" : ""}" data-tag="${a}">${S.allergenNames[a]}</button>`,
-    ).join("");
+    dishAllergens.innerHTML = allergenChips((a) => dish.allergens.has(a));
 };
 
 bindTagChips(dishTags, () => dish.tags);
@@ -3511,6 +3540,7 @@ const renderPerson = () => {
 
     GOAL_KEYS.forEach(k => goalInput[k].value = fmt(person.goals[k], 0));
     Object.keys(calculatedInputs).forEach((key) => labelFor(key).classList.toggle("accent", person.manual.includes(key)));
+    personAllergens.innerHTML = allergenChips((a) => person.allergens.includes(a));
 };
 
 /* --- Save on blur --- */
@@ -3558,6 +3588,16 @@ Object.entries(calculatedInputs).forEach(([key, input]) => {
         savePerson();
         renderPerson();
     });
+});
+
+// Allergens the user reacts to: a tap toggles and saves
+personAllergens.addEventListener("click", (e) => {
+    const button = e.target.closest("button");
+    if (!button) return;
+    const a = button.dataset.tag;
+    person.allergens = person.allergens.includes(a) ? person.allergens.filter((k) => k !== a) : [...person.allergens, a];
+    button.classList.toggle("selected");
+    savePerson();
 });
 
 onSegment(sexInput, "sex", (value) => {

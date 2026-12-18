@@ -135,7 +135,7 @@ load local data, render today, open IndexedDB photos, garbage-collect photos, st
   yieldGrams: number | null,
   servingGrams, pieceGrams: number | null,
   healthScore: number | null,
-  tags: [], allergens?: [],       // ALLERGENS keys; custom foods only
+  tags: [], allergens?: [],       // ALLERGENS keys: foods.js and editor; none for cloud and old foods
   custom: boolean, archived: boolean
 }
 ```
@@ -145,8 +145,10 @@ load local data, render today, open IndexedDB photos, garbage-collect photos, st
 - Micro units: `MICRO_UNITS`; daily values: `MICRO_NORMALS` (FDA; omega-3/6 NIH adequate
   intake; omega-9 has no norm of its own, so it gets the monounsaturated fat norm of
   MR 2.3.1.0253-21: 10% of 2000 kcal ≈ 22 g).
-- `ALLERGENS`: the 14 of TR CU 022/2011 without aspartame (milk, eggs, gluten, nuts, peanuts, soy,
-  fish, crustaceans, molluscs, sesame, mustard, celery, lupin, sulfites).
+- `ALLERGENS` (32): the 14 of TR CU 022/2011 without aspartame (milk «коровье молоко», eggs,
+  gluten, nuts, peanuts, soy, fish, crustaceans, molluscs, sesame, mustard, celery, lupin, sulfites),
+  lactose and other common ones (buckwheat, goatMilk, peas, kiwi, corn, redMeat, honey, rice, oats,
+  banana, avocado, quinoa, seeds, tuna, chicken, pork, beef), in this order in the UI.
 - `servingGrams` is the default search portion.
 - `pieceGrams` is used for piece conversion; fallback is serving grams.
 - `ingredients` is non-empty only for app-created recipes.
@@ -168,7 +170,8 @@ One JSON object per food, in the format of the cloud function (section 6); value
   fatty_acids: { saturated, "omega-3", "omega-6", "omega-9" },  // cloud omega acids are here or in vitamins
   sugars: { lactose },           // cloud records: lactose is here or in nutrients
   sizes: { middle, piece },      // serving and piece grams
-  names: []                      // synonyms (ru and en) for search
+  names: [],                     // synonyms (ru and en) for search
+  allergens: []                  // ALLERGENS keys, by hand from the usual recipe; absent when none
 }
 ```
 
@@ -207,7 +210,8 @@ person = {
   sex: 0|1, birthdate: YYYYMMDD|0, height, weight, activity,
   targets: { sleep, steps, water, weight },
   goals: { calories, protein, fat, carbs, fiber, sugar, salt, satFat },
-  manual: []
+  manual: [],
+  allergens: []                 // ALLERGENS keys the user reacts to; DEFAULT_PERSON fills it on load
 }
 
 log = { key: YYYYMMDD, date, value }
@@ -271,7 +275,7 @@ CLOUD_FOOD_API_URL = https://functions.yandexcloud.net/d4enp13s8b7ud4jp9hgu
 GET <url>?query=<name>
 ```
 
-- `fetchCloudFood(name)`: one request per name, `clean()`, lowercase, URL-encoded; the names of
+- `fetchCloudFood(name)`: one request per name, `clean()` (keeps «3.2%»), lowercase, URL-encoded; the names of
   a meal are requested in parallel.
 
 ### Response
@@ -289,7 +293,9 @@ One food in the `foods.js` record format (without id, kind), or `null` when noth
 
 - `confidence < 0.8` → ignored: a weak match is another food ("apple" → Fanta Apple).
 - The food must resemble the query (`resemblesQuery`): `name` or one of `names` has
-  `phraseSimilarity >= 0.8` with it or begins with it ("солянка" → "солянка городская"). The function also answers
+  `phraseSimilarity >= 0.8` with it, begins with it ("солянка" → "солянка городская"), or begins with
+  its first word and has all its other words ("вино 16%" → "вино десертное 16%"; "apple" is not
+  "fanta apple"). The function also answers
   a word being typed ("хинк" → асафетида via "хинг"), which this rejects.
 - Converted by `refFood({...r, names: [...names, query]})`: the query becomes a synonym so the
   item it came from matches; kind is `product`.
@@ -380,7 +386,8 @@ If a whole fragment matches locally at `>= CONFIDENT_MATCH`, do not split it fur
 
 `parseQuantity`:
 
-- first number; comma/dot decimals;
+- first whole number not followed by `%`; comma/dot decimals («молоко 3.2% 200 мл» → 200 ml of
+  «молоко 3.2%»: a percent is part of the name);
 - optional unit; strip quantity from name;
 - no unit + count ≤ 20 → pieces;
 - no unit + count > 20 → grams;
@@ -456,8 +463,8 @@ Fields:
 - units sit inside the fields of the expanded section (`.unit-field`), localized: nutrients `S.g`
   (cholesterol, caffeine `S.mg`), micros `S[MICRO_UNITS[k]]` (`g`, `mg`, `mcg`); the
   calories/protein/fat/carbs row has none, it is too narrow for «ккал»;
-- allergens: chips of `ALLERGENS`, any number; a recipe gets the allergens of each added
-  ingredient (they can be unselected);
+- allergens: chips of `ALLERGENS`, any number; a reference food opens with its `foods.js`
+  allergens; a recipe gets the allergens of each added ingredient (they can be unselected);
 - ingredients (recipe);
 - tags.
 
@@ -493,7 +500,8 @@ meal items stay.
 Name matching:
 
 - new products do not auto-search `REFS` while typing;
-- editing an existing non-recipe food may prefill from `REFS` after a match;
+- editing an existing non-recipe food may prefill from `REFS` after a match (micronutrients,
+  allergens, secondary nutrients, serving);
 - preserve this behavior unless asked.
 
 ## 10. Portion Sheet
@@ -531,8 +539,9 @@ Day view:
 - rings for weight/steps/sleep/water; click opens log editor;
 - meal cards show time, type, tags, names, calories, photo indicator, health bar;
 - meal click opens an editing clone;
-- `#day-micro` in sections: allergens (each one with the day's foods that have it, from
-  `findFood(foodId).allergens`; the section is left out when there are none), vitamins and
+- `#day-micro` in sections: allergens (the day's foods that have any, each name once in grey, in one
+  small line with its `itemAllergens`, «Сырники — коровье молоко, яйца, лактоза, глютен»; those
+  marked in the profile are red; the section is left out when there are none), vitamins and
   minerals (%DV bars); section titles use `.caption` (small grey capitals with a top gap), like
   the vitamins/minerals/allergens titles of the food editor;
 - empty state when no meals.
@@ -613,6 +622,12 @@ weight target = current weight
 
 Manual override: editing a calculated field adds its key to `person.manual`; accent label; tapping
 the label restores automatic values.
+
+Allergies: the last profile section, chips of all `ALLERGENS` (same `allergenChips` as the food
+editor); a tap toggles the key in `person.allergens` and saves at once. Used by: meal item cards
+(the name is red when the item's food has a marked allergen) and
+`#day-micro` (marked allergens of each food in red). `itemAllergens(item)` gives an item's
+allergens from its food.
 
 Health score:
 
@@ -735,6 +750,7 @@ editor: dish-name, dish-kind, dish-basis, dish-serving-grams, dish-yield,
         dish-micro, dish-micro-mode, dish-vitamins, dish-minerals, dish-allergens,
         ingredients-list, add-ingredient, dish-tags, dish-save, dish-cancel
 stats: period, range, source-mode, tag-mode
+profile: profile, person-allergens
 ```
 
 ### Key functions
