@@ -145,10 +145,13 @@ load local data, render today, open IndexedDB photos, garbage-collect photos, st
 - Micro units: `MICRO_UNITS`; daily values: `MICRO_NORMALS` (FDA; omega-3/6 NIH adequate
   intake; omega-9 has no norm of its own, so it gets the monounsaturated fat norm of
   MR 2.3.1.0253-21: 10% of 2000 kcal ≈ 22 g).
-- `ALLERGENS` (32): the 14 of TR CU 022/2011 without aspartame (milk «коровье молоко», eggs,
-  gluten, nuts, peanuts, soy, fish, crustaceans, molluscs, sesame, mustard, celery, lupin, sulfites),
-  lactose and other common ones (buckwheat, goatMilk, peas, kiwi, corn, redMeat, honey, rice, oats,
-  banana, avocado, quinoa, seeds, tuna, chicken, pork, beef), in this order in the UI.
+- `ALLERGENS` (32): the 14 of TR CU 022/2011 without aspartame (cowsMilk, eggs,
+  gluten, treeNuts, peanuts, soy, fish, crustaceans, molluscs, sesame, mustard, celery, lupin, sulfites),
+  lactose and other common ones (buckwheat, goatsMilk, peas, kiwi, corn, redMeat, honey, rice, oats,
+  banana, avocado, quinoa, seeds, tuna, chicken, pork, beef), in this order in the UI. The keys are
+  those of the cloud food function; names: `allergenNames` in `data.js`.
+- Cooking methods, equipment and brands of catalog records are keys too; their names are
+  `cookNames`, `equipmentNames` and `brandNames` in `data.js`.
 - `servingGrams` is the default search portion.
 - `pieceGrams` is used for piece conversion; fallback is serving grams.
 - `ingredients` is non-empty only for app-created recipes.
@@ -441,7 +444,10 @@ Blocks:
 
 Cancel discards new photos. Delete uses confirmation.
 
-Tags: global strings; food tags can auto-add to the meal. Note max 280 chars and auto-opens when
+Tags: global strings; food tags can auto-add to the meal. Default tags (`S.defaultTags`, until the
+user edits the list) describe what the foods cannot tell: place (home, eating out, delivery,
+visiting) and circumstances (on the go, screen time, stress, after workout); sugar and alcohol are
+not tags, the nutrients and the health score show them. Note max 280 chars and auto-opens when
 non-empty.
 
 ## 9. Food Editor / Recipes
@@ -623,8 +629,8 @@ weight target = current weight
 Manual override: editing a calculated field adds its key to `person.manual`; accent label; tapping
 the label restores automatic values.
 
-Allergies: the last profile section, chips of all `ALLERGENS` (same `allergenChips` as the food
-editor); a tap toggles the key in `person.allergens` and saves at once. Used by: meal item cards
+Allergies: the last profile section, chips of all `ALLERGENS` (`renderChips`, like the meal and
+food editor tags and the editor allergens); a tap toggles the key in `person.allergens` and saves at once. Used by: meal item cards
 (the name is red when the item's food has a marked allergen) and
 `#day-micro` (marked allergens of each food in red). `itemAllergens(item)` gives an item's
 allergens from its food.
