@@ -401,8 +401,8 @@ Brand, cooking methods, equipment (keys, names in `data.js`):
 
 - `foodName(food)`: name, then the brand after a hyphen: «Латте - KFC»; search results, quick lists, portion
   sheet title and the dish-form suggestion.
-- `item.name` (`makeItem`) is the name only: the diary (`#day-meals`), «Как вчера», statistics and the day's
-  allergens show no brand.
+- `item.name` (`makeItem`) is the name only: the diary (`#day-meals`), the repeat suggestion, statistics
+  and the day's allergens show no brand.
 - Meal item cards (`#meal-items`, `itemHtml`): the name, then the brand in small accent letters
   («Латте <small accent>KFC</small>»), and the `foodDetails` line under it (one line, ellipsis), all in one
   `.name` block; grams stay level with the name.
@@ -440,7 +440,7 @@ Ingredient search excludes the recipe being edited.
 
 - A new meal with no items and no text shows `#meal-same` under the text field (`renderSameMeal`, run by
   `renderMealHeader`, `renderItems` and text input): the last saved meal of the same type in the 7 days
-  before the meal's day, «Как вчера: Овсянка, Кофе · 420 ккал» (another day: «Как 19 дек: …»).
+  before the meal's day, compact: only its names, «Овсянка, Кофе».
 - A tap adds the same foods and grams (`makeItems`: `makeItem` from the current foods) and its tags;
   items or text hide the line.
 - A saved meal has `#meal-repeat` («Повторить») above «Удалить»: it opens a new unsaved meal at the current
@@ -632,7 +632,8 @@ Day view:
 
 - rings for calories/protein/fat/carbs;
 - rings for weight/steps/sleep/water; click opens log editor;
-- meal cards show time, type, tags, names, calories, health bar;
+- meal cards show time, type, tags, names, calories, health bar; the names wrap onto more lines (line height 1)
+  instead of an ellipsis;
 - meal click opens an editing clone;
 - `#day-micro` in sections: allergens (the day's foods that have any, each name once in grey, in one
   small line with its `itemAllergens`, «Сырники — коровье молоко, яйца, лактоза, глютен»; those

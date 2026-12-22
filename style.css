@@ -912,21 +912,16 @@ nav > div > button {
 .meal {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 8px;
     width: 100%;
     padding: 12px 20px;
     text-align: left;
     line-height: 1.3;
 }
 
-.meal .row svg {
-    stroke: var(--help);
-}
-
+/* All the foods of the meal, on more lines when they do not fit */
 .meal .items {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.2;
 }
 
 .tags {

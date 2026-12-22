@@ -910,7 +910,14 @@ const parseMeal = (text) =>
         const grams = toGrams(count, unit, food);
         const item = food
             ? makeItem(food, grams)
-            : {foodId: null, name: capitalize(query || clean(fragment)), grams, nutrition: null, micro: null, healthScore: null};
+            : {
+                foodId: null,
+                name: capitalize(query || clean(fragment)),
+                grams,
+                nutrition: null,
+                micro: null,
+                healthScore: null
+            };
         return {...item, fragment};
     });
 
@@ -1699,7 +1706,7 @@ calendar.addEventListener("pointercancel", stopDragging);
 
 const mealHtml = (m) => {
     const s = sumItems(m.items);
-    const names = m.items.map((i) => clean(i.name)).join(" · ");
+    const names = m.items.map((i) => clean(i.name)).join(", ");
     const tagHtml = m.tags
         .map((t) => `<span class="small help">${clean(t)}</span>`)
         .join("");
@@ -1930,7 +1937,7 @@ const renderMealHeader = () => {
 
 let sameMeal = null;
 
-// A new empty meal offers the last meal of its type in the 7 days before: «Как вчера: Овсянка, Кофе · 420 ккал»
+// A new empty meal offers the last meal of its type in the 7 days before: «Овсянка, Кофе»
 const renderSameMeal = () => {
     const weekAgo = getDateKey(addDays(meal.eaten, -7));
     sameMeal = meal.created || meal.items.length || mealText.value.trim()
@@ -1938,9 +1945,7 @@ const renderSameMeal = () => {
         : meals.findLast((m) => m.type === meal.type && m.key < meal.key && m.key >= weekAgo);
     mealSame.classList.toggle("hidden", !sameMeal);
     if (!sameMeal) return;
-    const day = sameMeal.key === getDateKey(addDays(meal.eaten, -1)) ? S.yesterday : getDateText(sameMeal.eaten);
-    const names = sameMeal.items.map((i) => clean(i.name)).join(", ");
-    mealSame.textContent = `${S.likeDay(day)}: ${names} · ${fmt(sumItems(sameMeal.items).calories)} ${S.kcal}`;
+    mealSame.textContent = sameMeal.items.map((i) => clean(i.name)).join(", ");
 };
 
 // The same foods, grams and tags
@@ -3701,7 +3706,8 @@ importInput.onchange = async () => {
     let data = null;
     try {
         data = JSON.parse(await file.text());
-    } catch {}
+    } catch {
+    }
     if (!validImport(data)) return showMessage(S.importError);
     showModal(S.importQuestion, () => importData(data));
 };
@@ -3752,7 +3758,8 @@ backupButton.onclick = async () => {
         [...crypto.getRandomValues(new Uint8Array(32))].map((b) => BACKUP_ALPHABET[b & 31]).join("");
     write("backupKey", key);
     // The key is known before any request, so the tap still allows copying it
-    copyBackupKey().catch(() => {});
+    copyBackupKey().catch(() => {
+    });
     backupKeyLine.textContent = backupKeyText(key);
     backupStatus.textContent = S.backupSaving;
     backupStatus.classList.remove("red");
@@ -3768,7 +3775,8 @@ backupCopy.onclick = () => copyBackupKey().then(() => {
     const icon = backupCopy.querySelector("use");
     icon.setAttribute("href", "sprite.svg#save");
     setTimeout(() => icon.setAttribute("href", "sprite.svg#copy"), 1000);
-}, () => {});
+}, () => {
+});
 
 const restoreBackup = async (text) => {
     const key = parseBackupKey(text);
@@ -4036,7 +4044,11 @@ const seriesTips = (buckets, series, normal, format) => buckets.map((b, i) => ({
         ...series
             .filter((s) => s.values[i] != null)
             .map((s) => ({label: s.label, value: format(s.values[i]), color: s.color})),
-        ...(normal.value == null ? [] : [{label: normal.label || S.norm, value: format(normal.value), color: "--line"}]),
+        ...(normal.value == null ? [] : [{
+            label: normal.label || S.norm,
+            value: format(normal.value),
+            color: "--line"
+        }]),
     ],
 }));
 
@@ -4157,7 +4169,11 @@ const renderStackedBars = (id, buckets, data, keys, colors, labels, {unit = "", 
     chartTips.set(id, buckets.map((b, i) => ({
         title: b.title,
         rows: [
-            ...keys.map((k) => ({label: labels[k], value: data[i] ? `${fmt(data[i][k])} ${unit}` : "—", color: colors[k]})),
+            ...keys.map((k) => ({
+                label: labels[k],
+                value: data[i] ? `${fmt(data[i][k])} ${unit}` : "—",
+                color: colors[k]
+            })),
             ...(goal ? [{label: S.target, value: goal.text, color: "--line"}] : []),
         ],
     })));

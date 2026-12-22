@@ -460,8 +460,7 @@ const tests = async () => {
         const same = w.document.getElementById("meal-same");
         const morning = `openMeal({...newMeal(), eaten: ${storedMeal(0, 8).eaten}, key: ${storedMeal(0, 8).key}, type: 1}, true)`;
         run(morning);
-        check("утро с завтраком вчера — подсказка", same.textContent,
-            `Как вчера: Гречка, Кофе · ${Math.round(1.5 * 110 + 2 * 2)} ккал`);
+        check("утро с завтраком вчера — подсказка", same.textContent, "Гречка, Кофе");
         run(`mealText.value = "ябл"; mealText.dispatchEvent(new Event("input"))`);
         check("текст скрывает подсказку", same.classList.contains("hidden"), true);
         run(morning);
