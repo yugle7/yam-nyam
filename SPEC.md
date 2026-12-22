@@ -441,8 +441,6 @@ Ingredient search excludes the recipe being edited.
   before the meal's day, compact: only its names, «Овсянка, Кофе».
 - A tap adds the same foods and grams (`makeItems`: `makeItem` from the current foods) and its tags;
   items or text hide the line.
-- A saved meal has `#meal-repeat` («Повторить») above «Удалить»: it opens a new unsaved meal at the current
-  time (today, type by the hour) with the foods, grams and tags of the saved version.
 
 ### Parsing
 

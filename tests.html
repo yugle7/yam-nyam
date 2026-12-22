@@ -448,7 +448,7 @@ const tests = async () => {
     const withFoods = storageOf(first);
     first.close();
     const breakfast = [{foodId: 3216, grams: 150}, {foodId: 1002, grams: 200}];
-    await group("Повторить вчерашний приём", {storage: {...withFoods, meals: [storedMeal(-1, 8, 1, breakfast, ["дома"]),
+    await group("Подсказка вчерашнего приёма", {storage: {...withFoods, meals: [storedMeal(-1, 8, 1, breakfast, ["дома"]),
         storedMeal(-1, 13, 2, [{foodId: 1009, grams: 180}])]}}, async (w, run) => {
         const same = w.document.getElementById("meal-same");
         const morning = `openMeal({...newMeal(), eaten: ${storedMeal(0, 8).eaten}, key: ${storedMeal(0, 8).key}, type: 1}, true)`;
@@ -463,11 +463,7 @@ const tests = async () => {
         check("позиции скрывают подсказку", same.classList.contains("hidden"), true);
 
         run(`openMeal(structuredClone(meals[1]), false)`);
-        check("у нового приёма подсказки нет, у сохранённого — «Повторить»",
-            [same.classList.contains("hidden"), w.document.getElementById("meal-repeat").classList.contains("hidden")], [true, false]);
-        w.document.getElementById("meal-repeat").click();
-        check("«Повторить» — новый приём сегодня с теми же блюдами",
-            [run(`meal.created`), run(`meal.key`), run(`meal.items.map((i) => i.foodId)`)], [undefined, storedMeal(0, 8).key, [1009]]);
+        check("у сохранённого приёма подсказки нет", same.classList.contains("hidden"), true);
     });
 
     await group("Утро без завтраков за неделю", {storage: {...withFoods, meals: [storedMeal(-8, 8, 1, breakfast),

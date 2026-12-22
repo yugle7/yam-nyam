@@ -1012,7 +1012,6 @@ const editTagsButton = $("edit-tags");
 const noteBlock = $("note-block");
 const mealNote = $("meal-note");
 const mealDelete = $("meal-delete");
-const mealRepeat = $("meal-repeat");
 const mealSame = $("meal-same");
 const confirmButton = $("confirm");
 const cancelButton = $("cancel");
@@ -1922,7 +1921,6 @@ const openMeal = (m, isNew) => {
     mealNote.value = meal.note;
     noteBlock.open = !!meal.note;
     mealDelete.classList.toggle("hidden", !meal.created);
-    mealRepeat.classList.toggle("hidden", !meal.created);
 
     renderPage("meal", isNew);
     renderMeal();
@@ -1956,13 +1954,6 @@ mealSame.onclick = () => {
     sameMeal.tags.forEach((t) => mealTags.add(t));
     renderItems();
     renderMealTags();
-};
-
-// A saved meal again, as a new one at the current time
-mealRepeat.onclick = () => {
-    const saved = meals.find((m) => m.created === meal.created);
-    date = new Date();
-    openMeal({...newMeal(), items: makeItems(saved.items), tags: [...saved.tags]}, true);
 };
 
 const renderMeal = () => {
