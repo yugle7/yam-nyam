@@ -814,8 +814,8 @@ end, the key only with the owner), hides the shown key, reloads defaults and the
   and the note «Копия хранится 7 дней…». Then `appData()` is encrypted (`encryptBackup`: AES-GCM with the
   SHA-256 of the password, a new random 12-byte IV each time) and sent as `POST {id, data}`,
   `data` = base64(IV + ciphertext).
-- The key is on screen only until another page opens (`renderPage` hides `#backup-box`) or the button is
-  tapped again: a tap on the open box only hides it, without saving.
+- The key is on screen only until another page opens (`renderPage` hides `#backup-box` and `#restore-box`)
+  or the button is tapped again: a tap on the open box only hides it, without saving.
 - «Восстановить по ключу» (`#restore`) toggles and, when opening, focuses `#restore-key`, a two-line textarea
   (the whole key fits on a narrow screen), and on its right a check icon `#restore-apply` (like the copy icon). `parseBackupKey` accepts the
   key with or without hyphens and in any case. Then `GET ?id=` → `decryptBackup` → `validImport` → question

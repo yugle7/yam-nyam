@@ -516,8 +516,10 @@ const tests = async () => {
             [key.match(/.{4}/g).join("-"), "sprite.svg#save"]);
         await until(() => d.querySelector("#backup-copy use").getAttribute("href") === "sprite.svg#copy");
         check("статус не красный", d.getElementById("backup-status").classList.contains("red"), false);
+        d.getElementById("restore").click();
         run(`renderPage("diary"); renderPage("settings")`);
-        check("переход на другую вкладку прячет ключ", d.getElementById("backup-box").classList.contains("hidden"), true);
+        check("переход на другую вкладку прячет ключ и поле ввода ключа",
+            ["backup-box", "restore-box"].map((id) => d.getElementById(id).classList.contains("hidden")), [true, true]);
 
         server.backup = null;
         d.getElementById("backup").click();

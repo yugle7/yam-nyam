@@ -1418,8 +1418,9 @@ const renderPage = (name, withLink = true) => {
 
     page = pages[name];
     link = withLink ? navLinks[name] : null;
-    // The key of the copy is on screen only until another page opens
+    // The key of the copy and the field for a key are on screen only until another page opens
     backupBox.classList.add("hidden");
+    restoreBox.classList.add("hidden");
 
     page.classList.remove("hidden");
     if (link) {
