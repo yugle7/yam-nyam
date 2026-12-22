@@ -199,12 +199,9 @@
         <h2>1. Information Stored on Your Device</h2>
         <p>Food Diary does not require registration or a user account.</p>
         <p>Everything you enter is stored locally on your device in the browser storage: meals and their time, foods and portions, calories and nutrients, your own products and recipes, tags and notes, water, sleep, steps and weight, and your profile (sex, birth date, height, weight, activity, goal).</p>
-        <p>Meal photos are stored locally in the browser database (IndexedDB) on your device.</p>
-        <p>The diary works offline: an internet connection is only used for the food lookup, photo storage and the server copy described below. The developer has no access to the data stored in the application.</p>
-        <h2>2. Photos and Optional Cloud Storage</h2>
-        <p>If the application is configured with a photo service, photos you attach are additionally uploaded to Yandex Object Storage so they can be restored on this device. Only the image file is uploaded, under a numeric identifier; your diary records are not sent.</p>
-        <p>Deleting a meal with a photo also deletes the photo from the device and from the storage.</p>
-        <p>If the photo service is not configured, photos never leave your device.</p>
+        <p>The diary works offline: an internet connection is only used for the food lookup, photo recognition and the server copy described below. The developer has no access to the data stored in the application.</p>
+        <h2>2. Photo Recognition</h2>
+        <p>A photo you take of a meal is not saved: neither on your device nor in any storage. It is only sent to the application's cloud function in Yandex Cloud, which recognizes the food in it and returns the meal in words; the text is added to the meal, and the function does not keep the photo. Only the image and the language of the application are sent; your diary records and profile are not.</p>
         <h2>3. Data Collection and Analytics</h2>
         <p>Food Diary does not collect personal data and does not use analytics, advertising trackers or profiling.</p>
         <p>When a food you enter or search for is not in the built-in database, its name is sent to the application's cloud function in Yandex Cloud to find its nutrition data. Only the food name is sent; your diary records and profile are not.</p>
@@ -212,8 +209,8 @@
         <h2>4. Health-Related Information</h2>
         <p>Your records may contain information about your nutrition and health. The application is not a medical device; calorie and nutrient goals are estimates and do not replace advice from a doctor or dietitian.</p>
         <h2>5. Export, Import, Server Copy and Deletion</h2>
-        <p>You can export your data to a JSON file, import it back or delete all data in Settings. Exported files do not contain photos. Removing the application or clearing browser data deletes all locally stored information.</p>
-        <p>You can also save a copy of your data to the server and restore it with a key. The copy is encrypted in your browser with the key before it is sent; the part of the key that decrypts it never leaves your device, so neither the developer nor the storage provider can read the copy. The copy is stored in Yandex Object Storage and deleted after 7 days. It does not contain photos. Anyone who has the key can read the copy during these 7 days, so do not share the key with others. A lost key cannot be recovered.</p>
+        <p>You can export your data to a JSON file, import it back or delete all data in Settings. Removing the application or clearing browser data deletes all locally stored information.</p>
+        <p>You can also save a copy of your data to the server and restore it with a key. The copy is encrypted in your browser with the key before it is sent; the part of the key that decrypts it never leaves your device, so neither the developer nor the storage provider can read the copy. The copy is stored in Yandex Object Storage and deleted after 7 days. Anyone who has the key can read the copy during these 7 days, so do not share the key with others. A lost key cannot be recovered. Deleting all data in Settings also deletes the key from the device.</p>
         <h2>6. Contact</h2>
         <p>If you have questions about this policy, use the "Contact us" link in the application.</p>
     </article>
@@ -225,12 +222,9 @@
         <h2>1. Данные на вашем устройстве</h2>
         <p>Приложение не требует регистрации и учетной записи.</p>
         <p>Все, что вы вводите, хранится локально на вашем устройстве в хранилище браузера: приемы пищи и их время, продукты и порции, калории и нутриенты, ваши продукты и рецепты, теги и заметки, вода, сон, шаги и вес, а также профиль (пол, дата рождения, рост, вес, активность, цель).</p>
-        <p>Фотографии приемов пищи хранятся локально в базе данных браузера (IndexedDB) на устройстве.</p>
-        <p>Дневник работает офлайн: интернет используется только для поиска продуктов, хранения фото и копии на сервере, описанных ниже. У разработчика нет доступа к данным в приложении.</p>
-        <h2>2. Фото и необязательное облачное хранилище</h2>
-        <p>Если в приложении настроен сервис фото, прикрепленные фотографии дополнительно загружаются в Yandex Object Storage, чтобы их можно было восстановить на этом устройстве. Загружается только файл изображения под числовым идентификатором; записи дневника не передаются.</p>
-        <p>При удалении приема пищи с фото фото удаляется и с устройства, и из хранилища.</p>
-        <p>Если сервис фото не настроен, фотографии не покидают устройство.</p>
+        <p>Дневник работает офлайн: интернет используется только для поиска продуктов, распознавания фото и копии на сервере, описанных ниже. У разработчика нет доступа к данным в приложении.</p>
+        <h2>2. Распознавание фото</h2>
+        <p>Фотография приема пищи не сохраняется: ни на устройстве, ни в каком-либо хранилище. Она только отправляется в облачную функцию приложения в Yandex Cloud, которая распознает на ней еду и возвращает прием пищи словами; текст добавляется в прием, а функция фото не хранит. Передаются только изображение и язык приложения; записи дневника и профиль не передаются.</p>
         <h2>3. Сбор данных и аналитика</h2>
         <p>Приложение не собирает персональные данные и не использует аналитику, рекламные трекеры и профилирование.</p>
         <p>Если продукта, который вы ввели или ищете, нет во встроенной базе, его название отправляется в облачную функцию приложения в Yandex Cloud, чтобы найти его пищевую ценность. Передается только название продукта; записи дневника и профиль не передаются.</p>
@@ -238,8 +232,8 @@
         <h2>4. Сведения о здоровье</h2>
         <p>Записи могут содержать сведения о вашем питании и здоровье. Приложение не является медицинским изделием; нормы калорий и нутриентов — это оценки, они не заменяют консультацию врача или диетолога.</p>
         <h2>5. Экспорт, импорт, копия на сервере и удаление</h2>
-        <p>В настройках можно экспортировать данные в JSON-файл, импортировать их обратно или удалить все данные. Файл экспорта не содержит фотографий. Удаление приложения или очистка данных браузера удаляет всю локальную информацию.</p>
-        <p>Также можно сохранить копию данных на сервере и восстановить ее по ключу. Копия шифруется ключом в браузере до отправки; часть ключа, которая ее расшифровывает, не покидает устройство, поэтому ни разработчик, ни хранилище прочитать копию не могут. Копия хранится в Yandex Object Storage и удаляется через 7 дней. Фотографии в нее не входят. Тот, у кого есть ключ, может прочитать копию в течение этих 7 дней, поэтому не передавайте ключ другим. Потерянный ключ восстановить нельзя.</p>
+        <p>В настройках можно экспортировать данные в JSON-файл, импортировать их обратно или удалить все данные. Удаление приложения или очистка данных браузера удаляет всю локальную информацию.</p>
+        <p>Также можно сохранить копию данных на сервере и восстановить ее по ключу. Копия шифруется ключом в браузере до отправки; часть ключа, которая ее расшифровывает, не покидает устройство, поэтому ни разработчик, ни хранилище прочитать копию не могут. Копия хранится в Yandex Object Storage и удаляется через 7 дней. Тот, у кого есть ключ, может прочитать копию в течение этих 7 дней, поэтому не передавайте ключ другим. Потерянный ключ восстановить нельзя. Удаление всех данных в настройках удаляет и ключ с устройства.</p>
         <h2>6. Контакты</h2>
         <p>Если у вас есть вопросы о политике, воспользуйтесь ссылкой «Написать нам» в приложении.</p>
     </article>

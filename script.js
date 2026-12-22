@@ -190,13 +190,14 @@ const STORAGE_KEYS = [
 // ==========================================================================
 
 const translations = window.TRANSLATIONS;
-const PHOTO_API_URL = window.PHOTO_API_URL;
 const CLOUD_FOOD_API_URL = {
     ru: "https://functions.yandexcloud.net/d4enp13s8b7ud4jp9hgu",
     en: "https://functions.yandexcloud.net/d4eb0frst5l638a2vqov"
 };
 // The copy on the server: POST {id, data} saves it for 7 days, GET ?id= gives {data} or 404
 const BACKUP_API_URL = "https://functions.yandexcloud.net/<id>";
+// Photo recognition: POST {lang, image} (base64 JPEG) gives {text}, the meal in words: «гречка 200 г, котлета»
+const RECOGNIZE_API_URL = "https://functions.yandexcloud.net/<id>";
 
 // ==========================================================================
 // 3. STATE
@@ -891,7 +892,7 @@ const foodDetails = (food) =>
 
 const makeItem = (food, grams) => ({
     foodId: food.id,
-    name: foodName(food),
+    name: food[lang],
     grams,
     nutrition: {...food.nutrition},
     micro: {...food.micro},
@@ -998,7 +999,6 @@ const iconSearch = $("icon-search");
 const iconStar = $("icon-star");
 const iconPlus = $("icon-plus");
 const photoInput = $("photo-input");
-const mealPhoto = $("meal-photo");
 const mealItems = $("meal-items");
 const mealTotal = $("meal-total");
 const tagButtons = $("tag-buttons");
@@ -1111,7 +1111,6 @@ const backupBox = $("backup-box");
 const backupStatus = $("backup-status");
 const backupKeyLine = $("backup-key");
 const backupCopy = $("backup-copy");
-const backupShare = $("backup-share");
 const restoreButton = $("restore");
 const restoreBox = $("restore-box");
 const restoreKey = $("restore-key");
@@ -1344,61 +1343,22 @@ const importData = (data) => {
     date = new Date();
     calendarDate = new Date(date);
     renderPage("diary");
-    gcPhotos();
 };
 
-const resetData = async () => {
-    [...STORAGE_KEYS, "starterFoods"].forEach((k) => localStorage.removeItem(k));
+// The key of the copy goes too: the device may go to another person; the copy on the server expires in 7 days
+const resetData = () => {
+    [...STORAGE_KEYS, "starterFoods", "backupKey"].forEach((k) => localStorage.removeItem(k));
+    restoreKey.value = "";
     loadAll();
     loadStarterFoods();
-    await clearPhotos();
     date = new Date();
     calendarDate = new Date(date);
     renderPage("diary");
 };
 
 // ==========================================================================
-// 12. PHOTOS (IndexedDB + Yandex Object Storage)
+// 12. PHOTOS (recognition only: a photo is never kept)
 // ==========================================================================
-
-let photoDb = null;
-let lastPhotoId = 0;
-let syncing = false;
-const photoUrls = new Map();
-const photoRenderTokens = new WeakMap();
-
-const nextPhotoId = () => (lastPhotoId = Math.max(Date.now(), lastPhotoId + 1));
-
-const openPhotoStore = () =>
-    new Promise((resolve) => {
-        if (!window.indexedDB) return resolve(null);
-        try {
-            const request = indexedDB.open("FoodDiaryPhotos", 1);
-            request.onupgradeneeded = () =>
-                request.result.createObjectStore("photos", {keyPath: "id"});
-            request.onsuccess = () => {
-                photoDb = request.result;
-                document.body.classList.add("photos");
-                resolve(photoDb);
-            };
-            request.onerror = () => resolve(null);
-        } catch {
-            resolve(null);
-        }
-    });
-
-const photoStore = (mode, fn) =>
-    new Promise((resolve, reject) => {
-        const tx = photoDb.transaction("photos", mode);
-        const request = fn(tx.objectStore("photos"));
-        tx.oncomplete = () => resolve(request?.result);
-        tx.onerror = () => reject(tx.error);
-    });
-
-const getPhoto = (id) => photoStore("readonly", (s) => s.get(id));
-const putPhoto = (record) => photoStore("readwrite", (s) => s.put(record));
-const removePhoto = (id) => photoStore("readwrite", (s) => s.delete(id));
-const allPhotos = () => photoStore("readonly", (s) => s.getAll());
 
 const loadImage = (file) =>
     new Promise((resolve, reject) => {
@@ -1415,162 +1375,26 @@ const loadImage = (file) =>
         img.src = url;
     });
 
-const compressImage = async (file) => {
+// JPEG of at most PHOTO_MAX_WIDTH px, base64
+const photoBase64 = async (file) => {
     const source = await createImageBitmap(file).catch(() => loadImage(file));
     const scale = Math.min(1, PHOTO_MAX_WIDTH / Math.max(source.width, source.height));
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(source.width * scale);
     canvas.height = Math.round(source.height * scale);
     canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise((resolve) =>
-        canvas.toBlob(resolve, "image/jpeg", PHOTO_QUALITY),
-    );
-    return {blob, width: canvas.width, height: canvas.height};
+    return canvas.toDataURL("image/jpeg", PHOTO_QUALITY).split(",")[1];
 };
 
-const addPhoto = async (file) => {
-    if (!photoDb) return null;
+// The meal on the photo in words of the app language; null when it fails
+const recognizePhoto = async (file) => {
     try {
-        const {blob, width, height} = await compressImage(file);
-        const id = nextPhotoId();
-        await putPhoto({
-            id,
-            blob,
-            mime: "image/jpeg",
-            width,
-            height,
-            size: blob.size,
-            status: "pending",
-            attempts: 0,
-            objectKey: `photos/${id}.jpg`,
-            createdAt: Date.now(),
-        });
-        syncPhotos();
-        return id;
-    } catch (e) {
-        console.warn("addPhoto", e);
+        const body = JSON.stringify({lang, image: await photoBase64(file)});
+        const res = await fetch(RECOGNIZE_API_URL, {method: "POST", body});
+        return res.ok ? (await res.json()).text : null;
+    } catch {
         return null;
     }
-};
-
-const presign = async (action, key) => {
-    const res = await fetch(PHOTO_API_URL, {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({action, key, mime: "image/jpeg"}),
-    });
-    if (!res.ok) throw new Error(`presign ${res.status}`);
-    return (await res.json()).url;
-};
-
-const syncPhotos = async () => {
-    if (!photoDb || !PHOTO_API_URL || !navigator.onLine || syncing) return;
-    syncing = true;
-    try {
-        for (const record of await allPhotos()) {
-            try {
-                if (record.status === "deleted") {
-                    const url = await presign("delete", record.objectKey);
-                    const response = await fetch(url, {method: "DELETE"});
-                    if (response.ok || response.status === 404)
-                        await removePhoto(record.id);
-                } else if (record.status === "pending") {
-                    const url = await presign("put", record.objectKey);
-                    const response = await fetch(url, {
-                        method: "PUT",
-                        body: record.blob,
-                        headers: {"Content-Type": record.mime},
-                    });
-                    if (!response.ok) throw new Error(`upload ${response.status}`);
-                    // Re-read the record: the photo may have been marked deleted during the upload
-                    const current = await getPhoto(record.id).catch(() => null);
-                    if (current && current.status !== "deleted") {
-                        await putPhoto({...current, status: "uploaded"});
-                    }
-                }
-            } catch (e) {
-                // Re-read the record: it may have been deleted or removed meanwhile
-                const current = await getPhoto(record.id).catch(() => null);
-                if (current && current.status === "pending") {
-                    const attempts = (current.attempts || 0) + 1;
-                    await putPhoto({
-                        ...current,
-                        attempts,
-                        status: attempts >= 5 ? "error" : "pending",
-                    });
-                }
-                console.warn("syncPhotos", e);
-            }
-        }
-    } finally {
-        syncing = false;
-    }
-};
-
-const getPhotoUrl = async (id) => {
-    if (photoUrls.has(id)) return photoUrls.get(id);
-    let url = null;
-    const record = photoDb ? await getPhoto(id).catch(() => null) : null;
-    if (record?.blob) {
-        url = URL.createObjectURL(record.blob);
-        photoUrls.set(id, url);
-    } else if (
-        PHOTO_API_URL &&
-        navigator.onLine &&
-        record?.status !== "deleted"
-    ) {
-        url = await presign("get", `photos/${id}.jpg`).catch(() => null);
-    }
-    return url;
-};
-
-const deletePhoto = async (id) => {
-    if (!photoDb || id == null) return;
-    const url = photoUrls.get(id);
-    if (url) {
-        URL.revokeObjectURL(url);
-        photoUrls.delete(id);
-    }
-    const record = await getPhoto(id).catch(() => null);
-    if (!record) return;
-    if (record.status === "pending" && !record.attempts) await removePhoto(id);
-    else await putPhoto({...record, blob: null, status: "deleted"});
-    syncPhotos();
-};
-
-const referencedPhotos = () =>
-    new Set(
-        [
-            ...meals.map((m) => m.photoId),
-            meal?.photoId,
-        ].filter((id) => id != null),
-    );
-
-const gcPhotos = async () => {
-    if (!photoDb) return;
-    const used = referencedPhotos();
-    for (const record of await allPhotos()) {
-        if (record.status !== "deleted" && !used.has(record.id))
-            await deletePhoto(record.id);
-    }
-};
-
-const clearPhotos = async () => {
-    if (!photoDb) return;
-    for (const record of await allPhotos()) await deletePhoto(record.id);
-};
-
-const renderPhoto = async (container, id) => {
-    const token = Symbol();
-    photoRenderTokens.set(container, token);
-    container.classList.toggle("hidden", id == null);
-    container.innerHTML = "";
-    if (id == null) return;
-    const url = await getPhotoUrl(id);
-    if (photoRenderTokens.get(container) !== token) return;
-    container.innerHTML = `
-        ${url ? `<img src="${url}" alt="">` : '<div class="photo-stub"><svg><use href="sprite.svg#camera"></use></svg></div>'}
-        <button class="photo-remove" aria-label="${S.removePhoto}"><svg><use href="sprite.svg#close"></use></svg></button>`;
 };
 
 // ==========================================================================
@@ -1587,6 +1411,8 @@ const renderPage = (name, withLink = true) => {
 
     page = pages[name];
     link = withLink ? navLinks[name] : null;
+    // The key of the copy is on screen only until another page opens
+    backupBox.classList.add("hidden");
 
     page.classList.remove("hidden");
     if (link) {
@@ -1877,16 +1703,11 @@ const mealHtml = (m) => {
     const tagHtml = m.tags
         .map((t) => `<span class="small help">${clean(t)}</span>`)
         .join("");
-    const photo =
-        m.photoId != null
-            ? '<svg class="tool"><use href="sprite.svg#camera"></use></svg>'
-            : "";
     return `<button class="meal" data-created="${m.created}">
         ${tagHtml ? `<div class="tags">${tagHtml}</div>` : ""}
         <div class="row gap-10">
             <span class="time mono">${getTimeText(m.eaten)}</span>
             <span class="type small help">${S.mealTypes[m.type]}</span>
-            ${photo}
             <span class="cal mono right">${fmt(s.calories)} ${S.kcal}</span>
         </div>
         <div class="items small help">${names}</div>
@@ -2052,8 +1873,6 @@ const renderDayMicro = () => {
 
 let meal = null;
 let mealTags = new Set();
-let originalPhotoId = null;
-let addedPhotos = [];
 let typeTouched = false;
 let cloudMealNames = "";
 // Names the cloud does not know: they take their weak local match
@@ -2077,7 +1896,6 @@ const newMeal = () => {
         type: autoType(eaten),
         items: [],
         tags: [],
-        photoId: null,
         note: "",
     };
 };
@@ -2087,8 +1905,6 @@ const openMeal = (m, isNew) => {
     cloudMisses.clear();
     meal = m;
     mealTags = new Set(meal.tags);
-    originalPhotoId = meal.photoId;
-    addedPhotos = [];
     typeTouched = !isNew;
 
     mealText.value = "";
@@ -2144,7 +1960,6 @@ mealRepeat.onclick = () => {
 
 const renderMeal = () => {
     renderMealHeader();
-    renderPhoto(mealPhoto, meal.photoId);
     renderItems();
     renderMealTags();
 };
@@ -2239,6 +2054,15 @@ clearText.onclick = () => {
     mealText.focus();
 };
 
+// Speech and photo recognition add their text to the meal text
+const appendMealText = (text) => {
+    const current = mealText.value.trim();
+    mealText.value = current ? `${current}, ${text}` : text;
+    clearText.classList.remove("hidden");
+    growMealText();
+    applyParse();
+};
+
 /* --- Voice --- */
 
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -2251,14 +2075,7 @@ iconVoice.onclick = () => {
     const recognition = new Recognition();
     recognition.lang = S.locale;
     recognition.interimResults = false;
-    recognition.onresult = (e) => {
-        const text = e.results[0][0].transcript;
-        const current = mealText.value.trim();
-        mealText.value = current ? `${current}, ${text}` : text;
-        clearText.classList.remove("hidden");
-        growMealText();
-        applyParse();
-    };
+    recognition.onresult = (e) => appendMealText(e.results[0][0].transcript);
     // Also after an error
     recognition.onend = () => iconVoice.classList.remove("listening");
     iconVoice.classList.add("listening");
@@ -2269,24 +2086,17 @@ iconVoice.onclick = () => {
 
 iconPhoto.onclick = () => photoInput.click();
 
+// The photo only goes to the recognition function, like speech its text joins the meal text
 photoInput.onchange = async () => {
     const file = photoInput.files[0];
     photoInput.value = "";
     if (!file) return;
-    const id = await addPhoto(file);
+    iconPhoto.classList.add("listening");
+    const text = await recognizePhoto(file);
+    iconPhoto.classList.remove("listening");
     if (!meal) return;
-    if (id == null) return showMessage(S.photoError);
-    if (addedPhotos.includes(meal.photoId)) deletePhoto(meal.photoId);
-    addedPhotos.push(id);
-    meal.photoId = id;
-    renderPhoto(mealPhoto, id);
-};
-
-mealPhoto.onclick = (e) => {
-    if (!e.target.closest(".photo-remove")) return;
-    if (addedPhotos.includes(meal.photoId)) deletePhoto(meal.photoId);
-    meal.photoId = null;
-    renderPhoto(mealPhoto, null);
+    if (!text) return showMessage(S.photoError);
+    appendMealText(text);
 };
 
 /* --- Quick search lists --- */
@@ -2318,10 +2128,18 @@ const itemHtml = (item, i) => {
     const info = n
         ? `<span class="help right">${macrosText(n, g)}</span>`
         : `<span class="red">${S.notFound}</span>`;
-    const allergic = userAllergens(findFood(item.foodId)).length;
+    // An unresolved item has no food
+    const food = findFood(item.foodId);
+    const allergic = userAllergens(food).length;
+    const brand = food && S.brandNames[food.brand];
+    const details = food ? foodDetails(food) : "";
+    // The name, its brand and under them the cooking methods
+    const name = clean(item.name) +
+        (brand ? ` <span class="brand small accent">${brand}</span>` : "") +
+        (details ? `<span class="details small help">${details}</span>` : "");
     return `<div class="card-item ${isProblem(item) ? "bad" : ""}" data-i="${i}" role="button" tabindex="0">
         <div class="row gap-10">
-            <div class="name ${allergic ? "red" : ""}">${clean(item.name)}</div>
+            <div class="name ${allergic ? "red" : ""}">${name}</div>
             <div class="grams mono">${item.grams} ${S.g}</div>
         </div>
         <div class="row small mono">${info}</div>
@@ -2421,7 +2239,6 @@ const saveMeal = () => {
 
     saveMeals();
     updateRecents(meal.items);
-    if (originalPhotoId != null && originalPhotoId !== meal.photoId) deletePhoto(originalPhotoId);
 
     date = new Date(meal.eaten);
     meal = null;
@@ -2439,7 +2256,6 @@ confirmButton.onclick = () => {
 };
 
 cancelButton.onclick = () => {
-    addedPhotos.forEach(deletePhoto);
     meal = null;
     renderPage("diary");
 };
@@ -2447,8 +2263,6 @@ cancelButton.onclick = () => {
 mealDelete.onclick = () => showModal(S.deleteMealQuestion, () => {
     meals = meals.filter((m) => m.created !== meal.created);
     saveMeals();
-    addedPhotos.forEach(deletePhoto);
-    if (originalPhotoId != null) deletePhoto(originalPhotoId);
     meal = null;
     renderPage("diary");
 });
@@ -2678,7 +2492,7 @@ const openPortion = (i, source = "meal") => {
     const item = portionItem();
     const food = findFood(item.foodId);
 
-    portionTitle.textContent = source === "ingredient" ? foodName(food) : item.name;
+    portionTitle.textContent = food ? foodName(food) : item.name;
     portionInfo.textContent = food ? foodDetails(food) : "";
     const allergens = userAllergens(food);
     portionAllergens.textContent = allergens.length
@@ -3351,7 +3165,7 @@ ingredientsList.onkeydown = (e) => {
 
 addIngredient.onclick = () => openSearch("ingredient");
 
-/* --- Tags and photo --- */
+/* --- Tags and allergens --- */
 
 // Tags and allergens
 const renderDishChips = () => {
@@ -3902,9 +3716,9 @@ const BACKUP_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 
 const backupKeyText = (key) => key.match(/.{4}/g).join("-");
 
-// The key from the key itself, with or without hyphens, or from the link
+// The key with or without hyphens, in any case
 const parseBackupKey = (text) => {
-    const key = text.toLowerCase().replace(/.*#key=/, "").replace(/[\s-]/g, "");
+    const key = text.toLowerCase().replace(/[\s-]/g, "");
     return key.length === 32 && [...key].every((c) => BACKUP_ALPHABET.includes(c)) ? key : null;
 };
 
@@ -3941,20 +3755,20 @@ backupButton.onclick = async () => {
     copyBackupKey().catch(() => {});
     backupKeyLine.textContent = backupKeyText(key);
     backupStatus.textContent = S.backupSaving;
-    backupShare.classList.toggle("hidden", !navigator.share);
+    backupStatus.classList.remove("red");
     backupBox.classList.remove("hidden");
     const body = JSON.stringify({id: key.slice(0, 12), data: await encryptBackup(key, appData())});
     const res = await fetch(BACKUP_API_URL, {method: "POST", body}).catch(() => null);
     backupStatus.textContent = res?.ok ? S.backupSaved : S.backupFailed;
+    backupStatus.classList.toggle("red", !res?.ok);
 };
 
-backupCopy.onclick = () => copyBackupKey().then(() => (backupStatus.textContent = S.keyCopied), () => {});
-
-// The part after # stays in the browser
-backupShare.onclick = () => {
-    const url = `${location.origin}${location.pathname}#key=${backupKeyText(read("backupKey"))}`;
-    navigator.share({url}).catch(() => {});
-};
+// A check mark for a second instead of the icon: the key is copied
+backupCopy.onclick = () => copyBackupKey().then(() => {
+    const icon = backupCopy.querySelector("use");
+    icon.setAttribute("href", "sprite.svg#save");
+    setTimeout(() => icon.setAttribute("href", "sprite.svg#copy"), 1000);
+}, () => {});
 
 const restoreBackup = async (text) => {
     const key = parseBackupKey(text);
@@ -4812,18 +4626,6 @@ document.querySelectorAll("input:not([type=file])").forEach((input) => {
         document.body.classList.add("start");
         renderPage("person", false);
     }
-    // A link to the copy on the server: the key leaves the address at once
-    if (location.hash.startsWith("#key=")) {
-        restoreBackup(location.hash);
-        history.replaceState(null, "", location.pathname + location.search);
-    }
-
-    openPhotoStore().then((db) => {
-        if (!db) return;
-        gcPhotos();
-        syncPhotos();
-    });
-    window.addEventListener("online", syncPhotos);
 
     // today is frozen at load: refresh it when the tab becomes visible (date change)
     document.addEventListener("visibilitychange", () => {

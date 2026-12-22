@@ -199,10 +199,6 @@ body.start #nav-bar {
     display: none !important;
 }
 
-body:not(.photos) .needs-photos {
-    display: none !important;
-}
-
 /* Типографика */
 .small {
     font-size: 14px !important;
@@ -704,46 +700,6 @@ textarea.input {
     background: var(--color);
 }
 
-/* Фото */
-.photo {
-    position: relative;
-    width: 96px;
-    height: 96px;
-}
-
-.photo img,
-.photo-stub {
-    width: 96px;
-    height: 96px;
-    object-fit: cover;
-    border-radius: var(--radius);
-    background: var(--fade);
-}
-
-.photo-stub {
-    display: grid;
-    place-items: center;
-}
-
-.photo-remove {
-    position: absolute;
-    top: -8px;
-    right: -8px;
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    background: var(--head);
-    border: 1px solid var(--line);
-    display: grid;
-    place-items: center;
-}
-
-.photo-remove svg {
-    width: 16px;
-    min-width: 16px;
-    height: 16px;
-}
-
 /* CTA и закрытие */
 .fab-round {
     position: fixed;
@@ -1032,7 +988,8 @@ nav > div > button {
     field-sizing: content;
 }
 
-#icon-voice.listening svg {
+/* Listening to the voice or waiting for the photo recognition */
+.icon-button.listening svg {
     stroke: var(--red);
     animation: pulse 1s infinite;
 }
@@ -1061,6 +1018,22 @@ nav > div > button {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* The brand a little apart from the name, the cooking methods under them */
+.card-item .brand {
+    margin-left: 4px;
+}
+
+.card-item .details {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Grams stay level with the name */
+.card-item .grams {
+    align-self: flex-start;
 }
 
 .card-item.bad {

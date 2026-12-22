@@ -58,7 +58,7 @@
                     </button>
                 </div>
                 <div class="input-actions">
-                    <button id="icon-photo" class="icon-button needs-photos" data-i18n-aria-label="photo">
+                    <button id="icon-photo" class="icon-button" data-i18n-aria-label="photo">
                         <svg class="tool">
                             <use href="sprite.svg#camera"></use>
                         </svg>
@@ -87,7 +87,6 @@
                 <input id="photo-input" type="file" accept="image/*" capture="environment" hidden>
             </div>
             <button id="meal-same" class="small help hidden"></button>
-            <div id="meal-photo" class="photo hidden"></div>
 
             <div class="col gap-10">
                 <div id="meal-items" class="col gap-10"></div>
@@ -592,10 +591,13 @@
     </button>
     <div id="backup-box" class="pad-20 col gap-10 hidden">
         <p id="backup-status" class="small"></p>
-        <p id="backup-key" class="mono"></p>
         <div class="row gap-10">
-            <button id="backup-copy" class="tap" data-i18n="copy"></button>
-            <button id="backup-share" class="tap" data-i18n="shareLink"></button>
+            <p id="backup-key" class="mono grow"></p>
+            <button id="backup-copy" class="icon-button" data-i18n-aria-label="copyKey">
+                <svg class="tool">
+                    <use href="sprite.svg#copy"></use>
+                </svg>
+            </button>
         </div>
         <p class="small help" data-i18n="backupNote"></p>
     </div>
@@ -815,7 +817,6 @@
 
 <div id="chart-tip" role="tooltip" hidden></div>
 
-<script>window.PHOTO_API_URL = '';</script>
 <script src="data.js"></script>
 <script src="script.js"></script>
 

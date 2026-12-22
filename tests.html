@@ -14,8 +14,8 @@
 <h1 id="summary">…</h1>
 <ol id="results"></ol>
 <script>
-// Autotests. Each group loads the app into a fresh hidden iframe, where storage, photos, the service
-// worker and the network are replaced: the real data of the app is never touched.
+// Autotests. Each group loads the app into a fresh hidden iframe, where storage, the service worker
+// and the network are replaced: the real data of the app is never touched.
 
 /* --- Test data in the format of the cloud function --- */
 
@@ -85,10 +85,14 @@ const appFiles = Promise.all(["index.html", "data.js", "script.js"].map(
 const json = (value, status = 200) =>
     new Response(JSON.stringify(value), {status, headers: {"Content-Type": "application/json"}});
 
-// Answers of the cloud function, the starter foods and the backup function
+// Answers of the cloud function, the starter foods, the photo recognition and the backup function
 const fakeFetch = (lang, server) => async (url, options = {}) => {
     if (server.offline) throw new TypeError("offline");
     url = new URL(url, location.href);
+    if (options.method === "POST" && JSON.parse(options.body).image) {
+        server.photos.push(JSON.parse(options.body));
+        return server.recognized ? json({text: server.recognized}) : json({}, 500);
+    }
     if (url.pathname.endsWith(`/foods/${lang}.jsonl`))
         return new Response(STARTER[lang].map((r) => JSON.stringify(r)).join("\n"));
     if (server.backup && url.href.startsWith(server.backup)) {
@@ -113,7 +117,7 @@ const fakeFetch = (lang, server) => async (url, options = {}) => {
 // Runs in the iframe before the app scripts
 window.setupFrame = (w, {lang, storage, offline}) => {
     const data = new Map(Object.entries(storage).map(([k, v]) => [k, JSON.stringify(v)]));
-    const server = {queries: [], urls: [], backups: {}, backup: null, offline};
+    const server = {queries: [], urls: [], backups: {}, backup: null, photos: [], recognized: null, offline};
     Object.defineProperty(w, "localStorage", {
         value: {
             getItem: (k) => (data.has(k) ? data.get(k) : null),
@@ -121,12 +125,10 @@ window.setupFrame = (w, {lang, storage, offline}) => {
             removeItem: (k) => data.delete(k),
         },
     });
-    Object.defineProperty(w, "indexedDB", {value: undefined});
     Object.defineProperty(w.navigator, "language", {value: lang});
     Object.defineProperty(w.navigator, "serviceWorker", {value: undefined});
     Object.defineProperty(w.navigator, "storage", {value: undefined});
     Object.defineProperty(w.navigator, "clipboard", {value: {writeText: async (text) => (w.testState.clipboard = text)}});
-    Object.defineProperty(w.navigator, "share", {value: async (data) => (w.testState.shared = data)});
     w.fetch = fakeFetch(lang, server);
     w.testState = {data, server, errors: []};
     w.addEventListener("error", (e) => w.testState.errors.push(e.message));
@@ -203,7 +205,7 @@ const storedMeal = (n, h, type, items, tags = []) => {
     d.setDate(d.getDate() + n);
     d.setHours(h, 0, 0, 0);
     const key = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
-    return {created: d.getTime(), eaten: d.getTime(), key, type, items, tags, photoId: null, note: ""};
+    return {created: d.getTime(), eaten: d.getTime(), key, type, items, tags, note: ""};
 };
 
 // The storage of the app, to load it again
@@ -342,10 +344,19 @@ const tests = async () => {
         check("в поиске — название и строка", [...result.querySelectorAll(".col > span")].slice(0, 2).map((s) => s.textContent),
             ["Латте - KFC", "заваренное, микроволновка"]);
         run(`closeSheet(); mealText.value = "латте"; applyParse()`);
-        check("в карточке приёма — только название с брендом",
-            w.document.querySelector("#meal-items .card-item").innerText.includes("микроволновка"), false);
+        const name = w.document.querySelector("#meal-items .card-item .name");
+        const brand = name.querySelector(".brand");
+        check("в карточке приёма — бренд после названия, маленький и акцентный",
+            [name.firstChild.textContent.trim(), brand.textContent, brand.classList.contains("small"), brand.classList.contains("accent")],
+            ["Латте", "KFC", true, true]);
+        check("и серая строка под названием, в том же блоке", name.querySelector(".details.help").textContent,
+            "заваренное, микроволновка");
         run(`openPortion(0)`);
-        check("в окне порции — строка", w.document.getElementById("portion-info").textContent, "заваренное, микроволновка");
+        check("в окне порции — название с брендом и строка",
+            [w.document.getElementById("portion-title").textContent, w.document.getElementById("portion-info").textContent],
+            ["Латте - KFC", "заваренное, микроволновка"]);
+        run(`closeSheet(); saveMeal()`);
+        check("в дневнике — только название", w.document.querySelector("#day-meals .meal .items").textContent, "Латте");
     });
 
     await group("Ответ облака: порядок слов и оценённые значения", {}, async (w, run) => {
@@ -495,16 +506,29 @@ const tests = async () => {
         await until(() => server.backups[key.slice(0, 12)] !== first);
         check("повторное сохранение — тот же ключ, новый IV",
             [run(`read("backupKey")`), Object.keys(server.backups).length, server.backups[key.slice(0, 12)] !== first], [key, 1, true]);
-        d.getElementById("backup-share").click();
-        await until(() => w.testState.shared);
-        check("ссылка с ключом после #", w.testState.shared.url.endsWith(`#key=${key.match(/.{4}/g).join("-")}`), true);
+        w.testState.clipboard = "";
+        d.getElementById("backup-copy").click();
+        await until(() => w.testState.clipboard);
+        check("иконка копирует ключ и на секунду становится галочкой",
+            [w.testState.clipboard, d.querySelector("#backup-copy use").getAttribute("href")],
+            [key.match(/.{4}/g).join("-"), "sprite.svg#save"]);
+        await until(() => d.querySelector("#backup-copy use").getAttribute("href") === "sprite.svg#copy");
+        check("статус не красный", d.getElementById("backup-status").classList.contains("red"), false);
+        run(`renderPage("diary"); renderPage("settings")`);
+        check("переход на другую вкладку прячет ключ", d.getElementById("backup-box").classList.contains("hidden"), true);
+
+        server.backup = null;
+        d.getElementById("backup").click();
+        await until(() => d.getElementById("backup-status").textContent === run(`S.backupFailed`));
+        check("сервер недоступен — предупреждение красным", d.getElementById("backup-status").classList.contains("red"), true);
+        server.backup = new URL(run(`BACKUP_API_URL`)).href;
 
         const expected = run(`({meals: storedMeals(), foods, person: personToStore(), recents})`);
         const fresh = await loadApp();
         Object.assign(fresh.testState.server, {backup: server.backup, backups: server.backups});
         const question = () => fresh.document.getElementById("question").textContent;
-        await fresh.eval(`restoreBackup`)(`https://example.com/app/#key=${key.match(/.{4}/g).join("-")}`);
-        check("по ссылке — вопрос о замене", question(), fresh.eval(`S.restoreQuestion`));
+        await fresh.eval(`restoreBackup`)(key.match(/.{4}/g).join("-").toUpperCase());
+        check("по ключу с дефисами в любом регистре — вопрос о замене", question(), fresh.eval(`S.restoreQuestion`));
         fresh.document.getElementById("modal-yes").click();
         check("в чистом профиле всё совпало", fresh.eval(`({meals: storedMeals(), foods, person: personToStore(), recents})`),
             expected);
@@ -517,6 +541,53 @@ const tests = async () => {
         await fresh.eval(`restoreBackup`)("abc");
         check("не ключ — неверный ключ", question(), fresh.eval(`S.backupWrongKey`));
         fresh.close();
+
+        await run(`resetData()`);
+        check("сброс стирает ключ и прячет его с экрана",
+            [run(`read("backupKey", null)`), d.getElementById("backup-box").classList.contains("hidden")], [null, true]);
+        d.getElementById("backup").click();
+        await until(() => Object.keys(server.backups).length === 2);
+        check("после сброса — новый ключ, старая копия живёт на сервере",
+            [run(`read("backupKey")`) !== key, server.backups[key.slice(0, 12)] !== undefined], [true, true]);
+    });
+
+    await group("Распознавание фото", {}, async (w, run) => {
+        const d = w.document;
+        const server = w.testState.server;
+        // A photo 2000 px wide from the camera
+        const takePhoto = async () => {
+            const canvas = d.createElement("canvas");
+            canvas.width = 2000;
+            canvas.height = 1000;
+            const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+            const files = new w.DataTransfer();
+            files.items.add(new w.File([blob], "meal.png", {type: "image/png"}));
+            const input = d.getElementById("photo-input");
+            input.files = files.files;
+            input.dispatchEvent(new w.Event("change"));
+        };
+        server.recognized = "гречка 200 г, кофе";
+        run(`openMeal(newMeal(), true)`);
+        await takePhoto();
+        await until(() => run(`meal.items.length`) === 2);
+        check("текст с фото — в тексте приёма и разобран",
+            [run(`mealText.value`), run(`meal.items.map((i) => i.foodId)`), run(`meal.items[0].grams`)],
+            ["гречка 200 г, кофе", [3216, 1002], 200]);
+        const img = new Image();
+        img.src = `data:image/jpeg;base64,${server.photos[0].image}`;
+        await img.decode();
+        check("в функцию — JPEG не шире 1280 px и язык", [img.naturalWidth, server.photos[0].lang], [1280, "ru"]);
+
+        server.recognized = null;
+        await takePhoto();
+        await until(() => server.photos.length === 2);
+        await until(() => d.getElementById("question").textContent === run(`S.photoError`));
+        check("ошибка — сообщение, текст прежний", run(`mealText.value`), "гречка 200 г, кофе");
+
+        run(`saveMeal()`);
+        const stored = JSON.parse(w.testState.data.get("meals"))[0];
+        check("фото нигде не хранится", ["photoId" in stored, [...w.testState.data.keys()].some((k) => /photo/i.test(k))],
+            [false, false]);
     });
 
     await group("Сохранение приёма", {}, async (w, run) => {

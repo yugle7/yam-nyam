@@ -29,16 +29,16 @@ implementation; this document defines intent, data contracts, invariants, and sa
 
 Single-user, offline-first food diary installed as a PWA. The user can:
 
-- record meals by text parsing, voice, photo, search, or quick picks;
+- record meals by text parsing, voice, photo recognition, search, or quick picks;
 - track calories, macros, micronutrients, health score, water, sleep, steps, and weight;
 - create/edit/archive products, dishes, and recipes;
 - view diary history and 13 statistics charts for day/week/month;
 - export/import all local data;
-- save an encrypted copy on the server for 7 days and restore it by key (section 15);
-- optionally sync meal photos to remote storage.
+- save an encrypted copy on the server for 7 days and restore it by key (section 15).
 
 Out of scope: accounts, continuous cross-device sync, barcode scanning, social features, medical advice,
-readable server-side meal storage (the server keeps only the encrypted copy).
+readable server-side meal storage (the server keeps only the encrypted copy), keeping photos anywhere (a photo
+only goes to the recognition function, section 14).
 
 ### Hard rules
 
@@ -103,7 +103,7 @@ favorites, recents, tags
 
 On boot: choose RU/EN from `navigator.language`, apply translations, load local data, load the starter
 foods unless loaded (`loadStarterFoods`), render today (or the start screen while the profile was never
-saved, section 13), open IndexedDB photos, garbage-collect photos, start optional sync.
+saved, section 13).
 
 Starter foods: until localStorage `starterFoods` is `true`, every launch fetches `foods/${lang}.jsonl` from
 the app origin and adds each record (`refFood`) whose id is not in `foods`; the flag is set after they are
@@ -211,7 +211,7 @@ One JSON object per food, in the format of the cloud function (section 6); value
 ```js
 meal = {
   created, eaten, key, type: 0|1|2|3,
-  items, tags, photoId: number|null, note
+  items, tags, note
 }
 
 item = {
@@ -251,8 +251,6 @@ log = { key: YYYYMMDD, date, value }
 - Recents: up to 50 unique `{foodId, grams, date}`, newest first.
 - Favorites: food IDs.
 - Tags: strings; defaults come from the active translations.
-- Photo record (IndexedDB): `{id, blob, mime, width, height, size, status, attempts,
-  objectKey, createdAt}`.
 
 ## 4. Storage and Lifecycle
 
@@ -262,9 +260,10 @@ localStorage keys:
 meals, foods, person, weight, water, sleep, steps, tags, favorites, recents
 ```
 
-Service keys (not exported): `starterFoods` (starter set loaded), `backupKey` (the key of the server copy).
+Service keys (not exported, removed by reset): `starterFoods` (starter set loaded), `backupKey` (the key of the
+server copy).
 
-Photo DB: IndexedDB `FoodDiaryPhotos`, store `photos`.
+Nothing else is stored: no IndexedDB, no photos.
 
 - `saveMeals()` sorts by `eaten` and invalidates calendar caches.
 - `savePerson()` recalculates derived goals/targets before writing.
@@ -400,11 +399,16 @@ and a favorite-star button.
 
 Brand, cooking methods, equipment (keys, names in `data.js`):
 
-- `foodName(food)`: name, then the brand after a hyphen: «Латте - KFC». `makeItem` puts it into
-  `item.name`, so the meal card and the diary show it.
+- `foodName(food)`: name, then the brand after a hyphen: «Латте - KFC»; search results, quick lists, portion
+  sheet title and the dish-form suggestion.
+- `item.name` (`makeItem`) is the name only: the diary (`#day-meals`), «Как вчера», statistics and the day's
+  allergens show no brand.
+- Meal item cards (`#meal-items`, `itemHtml`): the name, then the brand in small accent letters
+  («Латте <small accent>KFC</small>»), and the `foodDetails` line under it (one line, ellipsis), all in one
+  `.name` block; grams stay level with the name.
 - `foodDetails(food)`: cooking methods, then equipment, comma-separated: «жареное, сковорода»; small grey
-  line under the name only where a food is chosen: search results, quick lists, portion sheet
-  (`#portion-info`) and the dish-form suggestion. Not on meal cards or in the diary.
+  line under the name in search results, quick lists, meal item cards, portion sheet (`#portion-info`) and
+  the dish-form suggestion. Not in the diary.
 - No line when empty; keys missing from the dictionaries are not shown. Dictionary text is not passed
   through `clean()` (it would drop the commas).
 
@@ -425,7 +429,8 @@ Ingredient search excludes the recipe being edited.
 - New meal type from hour: 05–10 breakfast, 11–15 lunch, 16–20 dinner, otherwise snack.
 - Type button cycles breakfast → lunch → dinner → snack.
 - `meal-text` max 200 chars; parse after 400 ms; Enter flushes and blurs.
-- Camera: one meal photo.
+- Camera: the photo goes to the recognition function; its text joins the meal text and is parsed, like
+  speech (section 14).
 - Mic: append speech and parse.
 - Search: normal search.
 - Star: quick picks.
@@ -505,7 +510,7 @@ Interactions:
 - strip fragments;
 - snapshot tags and note;
 - insert or replace by `created`;
-- save meals, update recents, delete replaced photo if needed;
+- save meals, update recents;
 - return to diary at meal date.
 
 Blocks:
@@ -513,7 +518,7 @@ Blocks:
 - no items → disabled;
 - any unresolved item → block.
 
-Cancel discards new photos. Delete uses confirmation.
+Cancel discards the draft. Delete uses confirmation.
 
 Tags: global strings; food tags can auto-add to the meal. Default tags (`S.defaultTags`, until the
 user edits the list) describe what the foods cannot tell: place (home, eating out, delivery,
@@ -627,7 +632,7 @@ Day view:
 
 - rings for calories/protein/fat/carbs;
 - rings for weight/steps/sleep/water; click opens log editor;
-- meal cards show time, type, tags, names, calories, photo indicator, health bar;
+- meal cards show time, type, tags, names, calories, health bar;
 - meal click opens an editing clone;
 - `#day-micro` in sections: allergens (the day's foods that have any, each name once in grey, in one
   small line with its `itemAllergens`, «Сырники — коровье молоко, яйца, лактоза, глютен»; those
@@ -749,17 +754,24 @@ Foods saved before `alcohol` was added have none. Round and clamp to 0–100; `0
 and meal items get their score recomputed on load, so they follow the current formula.
 `healthColor(score)`: theme `--red` → `--yellow` (50) → `--green` (100) via `color-mix`.
 
-## 14. Photos
+## 14. Photo Recognition
 
-- One optional meal photo.
-- Compress JPEG: max width 1280, quality 0.82.
-- IndexedDB is primary storage.
-- Optional remote sync via `window.PHOTO_API_URL` presigned `put`/`get`/`delete`.
-- Upload retries up to 5, then error.
-- Delete uses a local tombstone + remote delete.
-- Unreferenced photos are garbage-collected.
-- Photos are hidden if IndexedDB is unavailable.
-- Photos are not exported.
+A photo is never kept: not in the meal, not on the device, not in any storage. It only goes to the
+recognition function, and its answer becomes meal text.
+
+- The camera button (`#icon-photo`) opens `#photo-input` (`capture="environment"`).
+- `photoBase64`: JPEG of at most `PHOTO_MAX_WIDTH` (1280) px on the longer side, quality `PHOTO_QUALITY`
+  (0.82), base64.
+- `recognizePhoto`: `POST RECOGNIZE_API_URL {lang, image}` → `{text}`: the meal in words of the app language,
+  in the format of the parser («гречка 200 г, котлета»). The camera icon pulses while waiting (`.listening`,
+  like the voice).
+- `appendMealText(text)` (shared with the voice): appends after a comma, shows the clear button, parses.
+- Failure (network, non-2xx, empty text) → `S.photoError` («Не удалось распознать фото»), the text is unchanged;
+  nothing is retried. A closed meal ignores the answer.
+
+Function contract (`RECOGNIZE_API_URL`, placeholder until the function exists): `POST {lang: "ru"|"en", image}`,
+`image` = base64 JPEG (≤ 1280 px) → `{text}`; the function keeps nothing. CORS for the app
+address.
 
 ## 15. Settings, Import, Export, Reset
 
@@ -772,8 +784,6 @@ Export `yamnyam-YYYYMMDD.json` (data from `appData()`, the same for the server c
 
 `meals` in the storage format (items `{foodId, grams}`), so import writes it as is.
 
-Photos excluded.
-
 Import validates:
 
 - `app === "yamnyam"`;
@@ -781,8 +791,9 @@ Import validates:
 - required arrays;
 - meals with finite `created`/`eaten` and array items.
 
-Import replaces storage, ends the start screen, reloads state, returns to today, GC photos. Reset clears
-storage and photos, reloads defaults.
+Import replaces storage, ends the start screen, reloads state, returns to today. Reset clears storage and
+the key of the server copy (the device may go to another person; the copy on the server stays until its 7 days
+end, the key only with the owner), hides the shown key, reloads defaults and the starter foods.
 
 ### Copy on the server
 
@@ -790,18 +801,18 @@ storage and photos, reloads defaults.
   32 characters of `BACKUP_ALPHABET` (base32 without i, l, o, u), shown and copied in groups of 4
   (`k7f3-9qxm-…`). The first 12 characters (60 bits) are the id on the server; the last 20 (100 bits) are
   the password and never leave the browser. One key per browser: saving again replaces the same copy.
-- «Сохранить копию на сервере» (`#backup`): the key goes to the clipboard at once (known before any request,
-  so the tap allows it; a refusal is silent), `#backup-box` shows the status, the key, «Скопировать», «Поделиться
-  ссылкой» (`navigator.share`, hidden without it) and the note «Копия хранится 7 дней…». Then
-  `appData()` is encrypted (`encryptBackup`: AES-GCM with the SHA-256 of the password, a new random 12-byte
-  IV each time) and sent as `POST {id, data}`, `data` = base64(IV + ciphertext).
-- «Восстановить по ключу» (`#restore`) shows `#restore-key` with OK; a link `<app>#key=…` restores at init and
-  `history.replaceState` removes the key from the address. `parseBackupKey` accepts the key with or without
-  hyphens and in any case, or the whole link. Then `GET ?id=` → `decryptBackup` → `validImport` → question
+- «Сохранить на сервер» (`#backup`): the key goes to the clipboard at once (known before any request, so the
+  tap allows it; a refusal is silent), `#backup-box` shows the status (`S.backupFailed` in red), the key with
+  a copy icon on its right (`#backup-copy`: copies the key, the icon turns into a check mark for a second)
+  and the note «Копия хранится 7 дней…». Then `appData()` is encrypted (`encryptBackup`: AES-GCM with the
+  SHA-256 of the password, a new random 12-byte IV each time) and sent as `POST {id, data}`,
+  `data` = base64(IV + ciphertext).
+- The key is on screen only until another page opens: `renderPage` hides `#backup-box`.
+- «Восстановить по ключу» (`#restore`) shows `#restore-key` with «Восстановить». `parseBackupKey` accepts the
+  key with or without hyphens and in any case. Then `GET ?id=` → `decryptBackup` → `validImport` → question
   `S.restoreQuestion` → `importData`.
 - Messages: not a key or not decrypted — `S.backupWrongKey`; 404 — `S.backupNotFound`; network or server
   error — `S.backupFailed`; not valid data — `S.importError`.
-- Photos are not included. An installed iPhone PWA and Safari keep data apart: in the PWA paste the key.
 
 Function contract (`BACKUP_API_URL`, placeholder until the function exists): `POST {id, data}` up to 5 MB saves
 `backups/<id>` with overwrite; `GET ?id=<id>` → `{data}` or 404. Storage: a bucket with a 7-day lifecycle
@@ -825,7 +836,7 @@ PWA:
 - cache version: `CODE_VERSION` (shell/assets); a JS/CSS change
   without an `index.html` change reaches users only after a `CODE_VERSION` bump; installs bypass
   the HTTP cache;
-- app works offline after first load; cloud/photo remote actions need network;
+- app works offline after first load; the cloud functions (foods, photo recognition, copy) need network;
 - day rolls over when tab becomes visible.
 
 Localization/UI:
@@ -843,7 +854,7 @@ Known intentional UI facts:
 
 - Search results have a favorite star, not an edit button.
 - Search has no footer/Create action; plus opens a blank product.
-- Only meal photos exist; no food/dish photos.
+- No photos are shown or stored: the camera only feeds the recognition.
 - Portion title opens the food editor; ingredient view restores the recipe.
 - Hardcoded shared `OK` labels are intentional.
 
@@ -854,8 +865,7 @@ Known intentional UI facts:
 | localStorage read | fallback + warning |
 | localStorage write | localized storage error |
 | Cloud request/JSON | empty result, silent |
-| Photo save | localized photo error |
-| Photo sync | retry up to 5, then error |
+| Photo recognition | `S.photoError`, text unchanged |
 | Server copy | status `S.backupFailed`; restore messages in section 15 |
 | Missing food | unresolved/empty |
 | Unresolved meal save | blocked, first red card flashes |
@@ -902,7 +912,7 @@ profile: profile, person-allergens
 | `renderDiary` / `renderDay` / `openMeal` / `saveMeal` | diary/meal |
 | `renderStats` / `renderPerson` | stats/profile |
 | `loadAll` / `save*` | persistence |
-| `syncPhotos` / `gcPhotos` | photos |
+| `photoBase64` / `recognizePhoto` / `appendMealText` | photo recognition (and voice text) |
 | `appData` / `exportData` / `validImport` / `importData` | file export and import |
 | `encryptBackup` / `decryptBackup` / `restoreBackup` | copy on the server |
 | `renderSameMeal` / `makeItems` | repeating a meal; stored items → items |
@@ -931,9 +941,9 @@ git diff --check
 ```
 
 Autotests: open `tests.html` from a local server (`python3 -m http.server`). Each group loads the app
-into a hidden `srcdoc` iframe with in-memory `localStorage`, no IndexedDB (the photo cleanup would delete
-real photos), no service worker or `navigator.storage`, and a fake `fetch` that answers the cloud food
-function, the starter foods and the backup function from test data. App internals are reached through
+into a hidden `srcdoc` iframe with in-memory `localStorage`, no service worker or `navigator.storage`, and a
+fake `fetch` that answers the cloud food function, the starter foods, the photo recognition and the backup
+function from test data. App internals are reached through
 `contentWindow.eval`. The summary line says how many tests passed. Add tests for every change in
 behavior.
 
@@ -957,7 +967,7 @@ Complete when:
 5. Unresolved meals remain blocked.
 6. Recipe totals use ingredients and yield.
 7. Diary/stats totals stay consistent.
-8. Photos stay local-first with optional sync.
+8. Photos only go to the recognition function and are never stored.
 9. Export/import/reset remain correct.
 10. New UI is translated.
 11. Static checks and `git diff --check` pass.
@@ -969,10 +979,9 @@ Complete when:
 | --- | --- |
 | Cloud food endpoint | `CLOUD_FOOD_API_URL` in `script.js` |
 | Server copy endpoint | `BACKUP_API_URL` in `script.js` |
-| Photo API | `window.PHOTO_API_URL` before `script.js` |
+| Photo recognition endpoint | `RECOGNIZE_API_URL` in `script.js` |
 | Starter foods | `foods/ru.jsonl`, `foods/en.jsonl` |
 | Translations/default tags | `data.js` |
 | Static cache version | `CODE_VERSION` in `sw.js` |
 | PWA metadata/icons | `manifest.webmanifest` |
-| Photo DB | `FoodDiaryPhotos` |
 | Export app ID | `"yamnyam"` |

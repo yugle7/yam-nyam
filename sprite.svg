@@ -69,19 +69,24 @@
     </symbol>
 
     <symbol id="download" viewBox="0 0 24 24">
-        <path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>
+        <path d="M4 15v1a4 4 0 0 0 4 4h8a4 4 0 0 0 4-4v-1M12 5v10M8.5 11.5L12 15l3.5-3.5"/>
     </symbol>
 
     <symbol id="upload" viewBox="0 0 24 24">
-        <path d="M12 16V5M7 10l5-5 5 5M5 20h14"/>
+        <path d="M4 15v1a4 4 0 0 0 4 4h8a4 4 0 0 0 4-4v-1M12 16V6M8.5 9.5L12 6l3.5 3.5"/>
+    </symbol>
+
+    <symbol id="copy" viewBox="0 0 24 24">
+        <rect x="9" y="9" width="12" height="12" rx="2"/>
+        <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>
     </symbol>
 
     <symbol id="cloud-up" viewBox="0 0 24 24">
-        <path d="M7.5 18H7a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 18 9.5a4.3 4.3 0 0 1-1 8.5h-.5M12 20v-8M9 15l3-3 3 3"/>
+        <path d="M5.5 18a4.6 4.6 0 0 1 1.1-9A6 6 0 0 1 18 9.5a4.35 4.35 0 0 1 .5 8.5M12 20V12M9 15l3-3 3 3"/>
     </symbol>
 
     <symbol id="cloud-down" viewBox="0 0 24 24">
-        <path d="M7.5 18H7a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 18 9.5a4.3 4.3 0 0 1-1 8.5h-.5M12 12v8M9 17l3 3 3-3"/>
+        <path d="M5.5 18a4.6 4.6 0 0 1 1.1-9A6 6 0 0 1 18 9.5a4.35 4.35 0 0 1 .5 8.5M12 11v8M9 16l3 3 3-3"/>
     </symbol>
 
     <!-- ==========================================================
