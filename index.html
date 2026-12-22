@@ -332,17 +332,17 @@
     </div>
 
     <div class="card">
-        <h3><span data-i18n="calories"></span><span class="value help left-10 small"></span></h3>
+        <h3><span data-i18n="calories"></span><span class="value help small right"></span></h3>
         <div class="chart" id="calories-chart"></div>
     </div>
 
     <div class="card">
-        <h3><span data-i18n="macros"></span><span class="value help left-10 small"></span></h3>
+        <h3><span data-i18n="macros"></span><span class="value help small right"></span></h3>
         <div class="chart" id="macros-chart"></div>
     </div>
 
     <div class="card">
-        <h3><span data-i18n="sources"></span><span class="value help left-10 small"></span></h3>
+        <h3><span data-i18n="sources"></span><span class="value help small right"></span></h3>
         <div id="source-mode" class="chips scroll-x tabs">
             <button class="tap chip selected" data-mode="calories" data-i18n="calories"></button>
             <button class="tap chip" data-mode="sugar" data-i18n="sugar"></button>
@@ -353,32 +353,32 @@
     </div>
 
     <div class="card">
-        <h3><span data-i18n="health"></span><span class="value help small left-10"></span></h3>
+        <h3><span data-i18n="health"></span><span class="value help small right"></span></h3>
         <div class="chart" id="health-chart"></div>
     </div>
 
     <div class="card">
-        <h3><span data-i18n="water"></span><span class="value help left-10 small"></span></h3>
+        <h3><span data-i18n="water"></span><span class="value help small right"></span></h3>
         <div class="chart" id="water-chart"></div>
     </div>
 
     <div class="card">
-        <h3><span data-i18n="weight"></span><span class="value help small left-10"></span></h3>
+        <h3><span data-i18n="weight"></span><span class="value help small right"></span></h3>
         <div class="chart" id="weight-chart"></div>
     </div>
 
     <div class="card">
-        <h3><span data-i18n="sleep"></span><span class="value help left-10 small"></span></h3>
+        <h3><span data-i18n="sleep"></span><span class="value help small right"></span></h3>
         <div class="chart" id="sleep-chart"></div>
     </div>
 
     <div class="card">
-        <h3><span data-i18n="steps"></span><span class="value help left-10 small"></span></h3>
+        <h3><span data-i18n="steps"></span><span class="value help small right"></span></h3>
         <div class="chart" id="steps-chart"></div>
     </div>
 
     <div class="card">
-        <h3><span data-i18n="mealType"></span><span class="value help left-10 small"></span></h3>
+        <h3><span data-i18n="mealType"></span><span class="value help small right"></span></h3>
         <div class="chart" id="meal-type-chart"></div>
     </div>
 
@@ -398,7 +398,7 @@
     </div>
 
     <div class="card">
-        <h3><span data-i18n="nutrients"></span><span class="value help left-10 small"></span></h3>
+        <h3><span data-i18n="nutrients"></span><span class="value help small right"></span></h3>
         <div class="chart" id="nutrient-chart"></div>
     </div>
 
@@ -609,9 +609,13 @@
         <span data-i18n="restore"></span>
     </button>
     <div id="restore-box" class="pad-20 row gap-10 hidden">
-        <input id="restore-key" class="input mono" autocomplete="off" autocapitalize="off" spellcheck="false"
-               data-i18n-placeholder="backupKey" data-i18n-aria-label="backupKey">
-        <button id="restore-apply" class="accent pad-10" data-i18n="restoreApply"></button>
+        <textarea id="restore-key" class="input mono" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false"
+                  data-i18n-placeholder="backupKey" data-i18n-aria-label="backupKey"></textarea>
+        <button id="restore-apply" class="icon-button" data-i18n-aria-label="restoreApply">
+            <svg class="tool">
+                <use href="sprite.svg#save"></use>
+            </svg>
+        </button>
     </div>
     <br>
 

@@ -502,6 +502,9 @@ const tests = async () => {
             [false, false]);
         const first = server.backups[key.slice(0, 12)];
         d.getElementById("backup").click();
+        check("повторное нажатие прячет ключ и не сохраняет",
+            [d.getElementById("backup-box").classList.contains("hidden"), server.backups[key.slice(0, 12)]], [true, first]);
+        d.getElementById("backup").click();
         await until(() => server.backups[key.slice(0, 12)] !== first);
         check("повторное сохранение — тот же ключ, новый IV",
             [run(`read("backupKey")`), Object.keys(server.backups).length, server.backups[key.slice(0, 12)] !== first], [key, 1, true]);
@@ -526,8 +529,13 @@ const tests = async () => {
         const fresh = await loadApp();
         Object.assign(fresh.testState.server, {backup: server.backup, backups: server.backups});
         const question = () => fresh.document.getElementById("question").textContent;
-        await fresh.eval(`restoreBackup`)(key.match(/.{4}/g).join("-").toUpperCase());
-        check("по ключу с дефисами в любом регистре — вопрос о замене", question(), fresh.eval(`S.restoreQuestion`));
+        fresh.eval(`renderPage("settings")`);
+        fresh.document.getElementById("restore").click();
+        check("«Восстановить по ключу» — курсор сразу в поле ключа", fresh.document.activeElement.id, "restore-key");
+        fresh.document.getElementById("restore-key").value = key.match(/.{4}/g).join("-").toUpperCase();
+        fresh.document.getElementById("restore-apply").click();
+        await until(() => question() === fresh.eval(`S.restoreQuestion`));
+        check("ключ с дефисами в любом регистре, галочка — вопрос о замене", question(), fresh.eval(`S.restoreQuestion`));
         fresh.document.getElementById("modal-yes").click();
         check("в чистом профиле всё совпало", fresh.eval(`({meals: storedMeals(), foods, person: personToStore(), recents})`),
             expected);
@@ -624,6 +632,26 @@ const tests = async () => {
         check("после сброса пусто", run(`meals.length`), 0);
         run(`importData`)(JSON.parse(JSON.stringify(data)));
         check("импорт вернул приём", run(`meals.length`), 1);
+    });
+
+    await group("Изменение веса за период", {}, (w, run) => {
+        // Weigh-ins n days from the Monday of this week; the change of the week next to the chart title
+        const weekChange = (weighIns) => {
+            run(`logs.weight = ${JSON.stringify(weighIns)}.map(([n, value]) => {
+                const d = addDays(getMonday(new Date()), n);
+                return {key: getDateKey(d), date: d.getTime(), value};
+            }); currentDate = new Date(); period = WEEK; renderPage("stats")`);
+            return w.document.querySelector("#weight-chart").closest(".card").querySelector(".value").textContent;
+        };
+        check("от последнего взвешивания до недели до последнего в ней", weekChange([[-9, 81], [-7, 80], [0, 79.4], [3, 78.8]]),
+            "-1,2 кг");
+        check("взвешиваний до недели нет — от первого в ней", weekChange([[0, 80], [2, 81]]), "+1 кг");
+        check("в неделе взвешиваний нет — пусто", weekChange([[-9, 80], [-8, 79]]), "");
+        check("одно взвешивание и ничего до него — пусто", weekChange([[1, 80]]), "");
+
+        weekChange([[0, 80], [1, 79], [8, 79]]);
+        check("тренд: 20% в день, после перерыва в 7 дней — 1 − 0,8⁷", run(`weightTrends().map((t) => +t.trend.toFixed(3))`),
+            [80, 79.8, +(79.8 + (1 - 0.8 ** 7) * (79 - 79.8)).toFixed(3)]);
     });
 
     await group("Статистика", {}, (w, run) => {

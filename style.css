@@ -220,10 +220,6 @@ body.start #nav-bar {
     color: var(--help);
 }
 
-.left-10 {
-    padding-left: 10px;
-}
-
 /* Section caption: small grey capitals */
 .caption {
     padding-top: 10px;
@@ -976,6 +972,12 @@ nav > div > button {
     gap: 2px;
 }
 
+/* Two lines: the whole key fits on a narrow screen */
+#restore-key {
+    resize: none;
+    margin-top: 0;
+}
+
 #meal-text {
     resize: none;
     overflow: hidden;
@@ -1504,7 +1506,11 @@ nav > div > button {
     padding: 0 0 32px;
 }
 
+/* The title on the left, its value on the right edge */
 .card h3 {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
     margin-top: 16px;
     margin-bottom: 16px;
     font-size: 17px;
@@ -1799,6 +1805,12 @@ nav > div > button {
 #settings-page > a:active,
 #settings-page > button:active {
     opacity: 0.5;
+}
+
+/* The key and its field right under their buttons */
+#backup-box,
+#restore-box {
+    padding-top: 0;
 }
 
 /* ==========================================================================

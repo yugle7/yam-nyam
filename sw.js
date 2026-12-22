@@ -1,5 +1,5 @@
 const APP_PREFIX = "yamnyam";
-const CODE_VERSION = "2026-12-22.24"; // matches version in manifest.webmanifest
+const CODE_VERSION = "2026-12-22.35"; // matches version in manifest.webmanifest
 
 const STATIC_CACHE = `${APP_PREFIX}-${CODE_VERSION}`;
 

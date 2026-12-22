@@ -3753,6 +3753,8 @@ const decryptBackup = async (key, data) => {
 const copyBackupKey = () => navigator.clipboard.writeText(backupKeyText(read("backupKey")));
 
 backupButton.onclick = async () => {
+    // A second tap hides the key
+    if (backupBox.classList.toggle("hidden")) return;
     // One key per browser: saving again replaces the same copy
     const key = read("backupKey", "") ||
         [...crypto.getRandomValues(new Uint8Array(32))].map((b) => BACKUP_ALPHABET[b & 31]).join("");
@@ -3763,7 +3765,6 @@ backupButton.onclick = async () => {
     backupKeyLine.textContent = backupKeyText(key);
     backupStatus.textContent = S.backupSaving;
     backupStatus.classList.remove("red");
-    backupBox.classList.remove("hidden");
     const body = JSON.stringify({id: key.slice(0, 12), data: await encryptBackup(key, appData())});
     const res = await fetch(BACKUP_API_URL, {method: "POST", body}).catch(() => null);
     backupStatus.textContent = res?.ok ? S.backupSaved : S.backupFailed;
@@ -3789,7 +3790,10 @@ const restoreBackup = async (text) => {
     showModal(S.restoreQuestion, () => importData(data));
 };
 
-restoreButton.onclick = () => restoreBox.classList.toggle("hidden");
+// The opened field is ready for the key
+restoreButton.onclick = () => {
+    if (!restoreBox.classList.toggle("hidden")) restoreKey.focus();
+};
 restoreApply.onclick = () => restoreBackup(restoreKey.value);
 
 // Without the permission the browser may clear the data when space runs low
@@ -4303,7 +4307,8 @@ const macroShares = (s) => {
 };
 
 // Smoothed weight: an exponential moving average that evens out day-to-day water swings.
-// A weigh-in after a gap of n days moves the trend by 1 − 0.9ⁿ of the difference (10% a day).
+// A weigh-in after a gap of n days moves the trend by 1 − 0.8ⁿ of the difference (20% a day: a week shows 79%
+// of a real change, a 1.5 kg water swing moves it by 0.3 kg).
 const weightTrends = () => {
     let trend = null;
     let prev = null;
@@ -4312,7 +4317,7 @@ const weightTrends = () => {
         .map(({key, value}) => {
             const date = getKeyDate(key);
             trend = prev
-                ? trend + (1 - 0.9 ** Math.round((date - prev) / 864e5)) * (value - trend)
+                ? trend + (1 - 0.8 ** Math.round((date - prev) / 864e5)) * (value - trend)
                 : value;
             prev = date;
             return {key, trend};
@@ -4397,8 +4402,16 @@ const renderLogCharts = (buckets) => {
         {values: trend, color: "--red", label: S.trend, thin: true, fill: 0.12},
         {values: forecast, color: "--help", label: S.forecast, thin: true},
     ], {unit: S.kg, decimals: 1, auto: true});
-    const known = trend.filter((v) => v != null);
-    const change = known.length >= 2 ? known.at(-1) - known[0] : null;
+    // Change over the period, as on the scales: the last weigh-in in it minus the weight at its start, that is
+    // the last weigh-in before it or, without one, the first weigh-in in it
+    const startKey = getDateKey(buckets[0].start);
+    const endKey = lastDayKey(buckets.at(-1));
+    const weights = [...logs.weight].sort((a, b) => a.key - b.key);
+    const before = weights.filter((w) => w.key < startKey);
+    const during = weights.filter((w) => w.key >= startKey && w.key <= endKey);
+    const first = before.at(-1) || during[0];
+    const last = during.at(-1);
+    const change = last && last !== first ? last.value - first.value : null;
     setChartValue("weight-chart", change == null ? "" : `${change > 0 ? "+" : ""}${fmt(change, 1)} ${S.kg}`);
 };
 

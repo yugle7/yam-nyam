@@ -662,19 +662,25 @@ Periods: day, week (default), month; previous/next range; period change resets t
 | `water-chart` | Water bars vs target |
 | `health-chart` | Health score and average |
 | `nutrient-chart` | Fiber/sugar/salt/satFat as % of goal, 100% goal line |
-| `weight-chart` | Weigh-ins (faint dots in the trend color, a thin stem to the trend shows the deviation), trend, calorie forecast (gray), trend change over the range |
+| `weight-chart` | Weigh-ins (faint dots in the trend color, a thin stem to the trend shows the deviation), trend, calorie forecast (gray), weight change over the range next to the title |
 | `sleep-chart` | Sleep bars vs target |
 | `steps-chart` | Steps bars vs target |
 | `hour-heatmap` | 7×24 weekday/hour calories |
 | `micro-chart` | Micronutrient %DV bars: red < 50%, yellow < 100%, green; note on own foods without micro |
 
+- A chart title (`.card h3`) has the name on the left and its summary value (`.value`, `setChartValue`) on
+  the right edge, on one baseline.
 - A chart of a single quantity (water, sleep, steps, health, calories outside the week) has no
   legend. Dashed norm/goal lines have no label and no legend item: their value is in the tooltip.
 - Water, weight, sleep and steps are hidden in the day period; the heatmap is shown for the month
   only. A chart without data for the period (tags: without tagged meals) is hidden; the sources
   card stays while there are meals, since it holds the nutrient switch.
+- Weight change over the range, as on the scales: the last weigh-in in the range minus the weight at its
+  start, that is the last weigh-in before the range or, without one, the first in it; empty without a
+  weigh-in in the range or with only one and none before.
 - Weight shows real weigh-ins only. The trend is an exponential moving average: a weigh-in after
-  `n` days moves it by `1 − 0.9ⁿ`; it is drawn from the first weigh-in to the last one.
+  `n` days moves it by `1 − 0.8ⁿ` (20% a day: a week shows 79% of a real change, a 1.5 kg water swing moves it
+  by 0.3 kg); it is drawn from the first weigh-in to the last one.
 - The forecast starts from the trend: `+ Σ(day calories − maintenance) / 7700` over logged days,
   where maintenance is the computed `getGoals(person).calories` (manual goals are ignored).
 
@@ -808,8 +814,10 @@ end, the key only with the owner), hides the shown key, reloads defaults and the
   and the note «Копия хранится 7 дней…». Then `appData()` is encrypted (`encryptBackup`: AES-GCM with the
   SHA-256 of the password, a new random 12-byte IV each time) and sent as `POST {id, data}`,
   `data` = base64(IV + ciphertext).
-- The key is on screen only until another page opens: `renderPage` hides `#backup-box`.
-- «Восстановить по ключу» (`#restore`) shows `#restore-key` with «Восстановить». `parseBackupKey` accepts the
+- The key is on screen only until another page opens (`renderPage` hides `#backup-box`) or the button is
+  tapped again: a tap on the open box only hides it, without saving.
+- «Восстановить по ключу» (`#restore`) toggles and, when opening, focuses `#restore-key`, a two-line textarea
+  (the whole key fits on a narrow screen), and on its right a check icon `#restore-apply` (like the copy icon). `parseBackupKey` accepts the
   key with or without hyphens and in any case. Then `GET ?id=` → `decryptBackup` → `validImport` → question
   `S.restoreQuestion` → `importData`.
 - Messages: not a key or not decrypted — `S.backupWrongKey`; 404 — `S.backupNotFound`; network or server
