@@ -250,9 +250,10 @@ const getTimeText = (d) => {
     d = new Date(d);
     return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
-const getDateText = (d) => {
+// «22 дек», or with S.monthsGenitive «22 декабря»
+const getDateText = (d, months = S.mons) => {
     d = new Date(d);
-    return `${d.getDate()} ${S.mons[d.getMonth()]}`;
+    return `${d.getDate()} ${months[d.getMonth()]}`;
 };
 
 const startOfDay = (d) => {
@@ -575,8 +576,6 @@ const refFood = (r) => {
         // The catalog sends one equipment key as a string
         equipment: [].concat(r.equipment || []),
         brand: r.brand || "",
-        // Values the catalog estimated rather than measured: «≈» in the food form
-        estimated: Object.keys(paths).filter((k) => (r.estimated || []).includes(paths[k])),
         archived: false,
     };
 };
@@ -1731,7 +1730,7 @@ const renderDayMeals = () => {
 };
 
 const renderDay = () => {
-    chosenDay.textContent = getDateText(date);
+    chosenDay.textContent = getDateText(date, S.monthsGenitive);
     renderDayMeals();
     renderLogRings();
     renderDayRings();
@@ -1761,9 +1760,11 @@ let logKind = null;
 const openLogSheet = (kind) => {
     logKind = kind;
     const {decimals} = LOGS[kind];
+    // A new day starts from the day before: steps, sleep and water change little from day to day
+    const value = getValue(kind, getDateKey(date)) || getValue(kind, getDateKey(addDays(date, -1)));
     logTitle.textContent = S[kind];
     logUnit.textContent = S.logUnits[kind];
-    logValue.value = fmt(getValue(kind, getDateKey(date)), decimals);
+    logValue.value = fmt(value, decimals);
     logValue.inputMode = decimals ? "decimal" : "numeric";
     openSheet(logSheet);
 };
@@ -2909,12 +2910,11 @@ const renderDishMicro = () => {
         input.addEventListener("input", () => {
             const amount = parseNumber(input.value) || 0;
             dish.micro[k] = percent ? (amount / 100) * normal : amount;
-            editDishValue(k);
+            updateDish();
         });
     });
 
     setSegment(dishMicroMode, microMode, "mode");
-    renderEstimated();
 };
 
 const showDishMicro = (show) => {
@@ -2948,7 +2948,6 @@ const openDishPage = ({food = null, name = "", action, copy = false}) => {
         micro: {...emptyMicro(), ...food?.micro},
         tags: new Set(food?.tags),
         allergens: new Set(food?.allergens),
-        estimated: new Set(food?.estimated),
     };
 
     dishName.value = food ? food[lang] : name;
@@ -3026,12 +3025,6 @@ onSegment(dishMicroMode, "mode", (mode) => {
     renderDishMicro();
 });
 
-// A value the user enters is not estimated
-const editDishValue = (k) => {
-    dish.estimated.delete(k);
-    updateDish();
-};
-
 // While a new food has only its name, a food of the user or the cloud like it is suggested under it
 const dishHasOnlyName = () =>
     !dish.editing && dish.kind !== "recipe" && !dishServing.value && !dish.tags.size && !dish.allergens.size &&
@@ -3065,13 +3058,13 @@ dishName.addEventListener("input", () => {
 Object.entries(dishInputs).forEach(([k, input]) => {
     const {max, decimals} = DISH_LIMITS[k];
     maskNumber(input, max, decimals);
-    input.addEventListener("input", () => editDishValue(k));
+    input.addEventListener("input", () => updateDish());
 });
 
-maskNumber(dishServing, MAX_GRAMS, 0);
-dishServing.addEventListener("input", () => editDishValue("servingGrams"));
-maskNumber(dishYield, MAX_GRAMS, 0);
-dishYield.addEventListener("input", () => updateDish());
+[dishServing, dishYield].forEach((input) => {
+    maskNumber(input, MAX_GRAMS, 0);
+    input.addEventListener("input", () => updateDish());
+});
 
 /* --- Reading and validating the form --- */
 
@@ -3130,16 +3123,7 @@ const updateDish = () => {
     );
 
     dishSave.disabled = !dst.valid;
-    renderEstimated();
     if (!dishHasOnlyName()) dishSuggestion.classList.add("hidden");
-};
-
-// «≈» at the values the catalog estimated rather than measured; a recipe computes its values
-const renderEstimated = () => {
-    const inputs = {...dishInputs, servingGrams: dishServing};
-    MICRO_KEYS.forEach((k) => (inputs[k] = $(`dish-micro-${k}`)));
-    Object.entries(inputs).forEach(([k, input]) => input.closest(".field").querySelector(".label")
-        .classList.toggle("estimated", dish.kind !== "recipe" && dish.estimated.has(k)));
 };
 
 toggleMicro.onclick = () => showDishMicro(dishMicro.classList.contains("hidden"));
@@ -3214,7 +3198,6 @@ dishSave.onclick = () => {
         healthScore: computeHealth(r.nutrition, r.micro),
         tags: [...dish.tags],
         allergens: [...dish.allergens],
-        estimated: dish.kind === "recipe" ? [] : [...dish.estimated],
         archived: false,
     };
 

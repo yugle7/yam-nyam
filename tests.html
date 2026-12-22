@@ -359,7 +359,7 @@ const tests = async () => {
         check("в дневнике — только название", w.document.querySelector("#day-meals .meal .items").textContent, "Латте");
     });
 
-    await group("Ответ облака: порядок слов и оценённые значения", {}, async (w, run) => {
+    await group("Ответ облака: порядок слов", {}, async (w, run) => {
         const resembles = (query, name) => run(`resemblesQuery`)({name}, query);
         check("вино белое → сухое белое вино", resembles("вино белое", "сухое белое вино"), true);
         check("йогурт клубничный → клубничный йогурт 1%", resembles("йогурт клубничный", "клубничный йогурт 1%"), true);
@@ -367,14 +367,7 @@ const tests = async () => {
         check("суп → приправа для супа — нет", resembles("суп", "приправа для супа"), false);
         check("хлеб → банановый хлеб — нет", resembles("хлеб", "банановый хлеб"), false);
 
-        check("оценённые поля блюда", run(`findFood(3216).estimated`), ["fiber", "servingGrams"]);
-        run(`openMeal(newMeal(), true); openDishPage({food: findFood(3216), action: {type: "edit"}})`);
-        const marked = () => [...w.document.querySelectorAll("#dish-page .label.estimated")].map((l) => l.dataset.i18n);
-        check("в форме — «≈» у этих полей", marked(), ["servingGrams", "fiber"]);
-        run(`dishInputs.fiber.value = "3"; dishInputs.fiber.dispatchEvent(new Event("input"))`);
-        check("изменённое значение — без «≈»", marked(), ["servingGrams"]);
-        run(`dishSave.onclick()`);
-        check("и сохраняется без него", run(`findFood(3216).estimated`), ["servingGrams"]);
+        check("оценки каталога (estimated) не хранятся", "estimated" in run(`findFood(3216)`), false);
     });
 
     await group("Аллергены в поиске и окне порции", {storage: {person: {allergens: ["cowsMilk", "lactose"]}}},
@@ -636,6 +629,25 @@ const tests = async () => {
         check("импорт вернул приём", run(`meals.length`), 1);
     });
 
+    await group("Шаги, сон и вода нового дня — вчерашние", {}, (w, run) => {
+        const opened = (kind) => (run(`openLogSheet("${kind}")`), w.document.getElementById("log-value").value);
+        run(`const day = getDateKey(addDays(date, -1));
+            logs.steps = [{key: day, date: 0, value: 8500}];
+            logs.sleep = [{key: day, date: 0, value: 7.5}];
+            logs.water = [{key: day, date: 0, value: 1500}]`);
+        check("в окне ввода — вчерашние шаги, сон и вода", ["steps", "sleep", "water"].map(opened), ["8500", "7,5", "1500"]);
+        check("не записываются, пока не подтверждены", run(`[getValue("steps", getDateKey(date)), logs.steps.length]`), [0, 1]);
+        run(`openLogSheet("steps"); applyLog.onclick()`);
+        check("галочка записывает их в новый день", run(`getValue("steps", getDateKey(date))`), 8500);
+        run(`logs.sleep.push({key: getDateKey(date), date: 0, value: 6})`);
+        check("у дня со своей записью — своя", opened("sleep"), "6");
+    });
+
+    await group("Выбранный день — полный месяц", {}, (w, run) => {
+        run(`date = new Date(2026, 4, 1); renderDay()`);
+        check("родительный падеж", w.document.getElementById("chosen-day").textContent, "1 мая");
+    });
+
     await group("Изменение веса за период", {}, (w, run) => {
         // Weigh-ins n days from the Monday of this week; the change of the week next to the chart title
         const weekChange = (weighIns) => {
@@ -671,6 +683,8 @@ const tests = async () => {
 
     await group("Английский язык", {lang: "en"}, async (w, run) => {
         check("язык интерфейса", run(`lang`), "en");
+        run(`date = new Date(2026, 11, 22); renderDay()`);
+        check("выбранный день — полный месяц", w.document.getElementById("chosen-day").textContent, "22 December");
         check("разбор", brief(run(`parseMeal("2 bananas")`)), [{foodId: 564, name: "Banana", grams: 240}]);
         check("порция — sizes.medium, если нет middle", run(`findFood(7488).servingGrams`), 200);
         check("cup — 240 мл и на английском", brief(run(`parseMeal("1 cup coffee")`))[0].grams, 240);

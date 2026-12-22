@@ -525,11 +525,6 @@ h3 {
     color: var(--help);
 }
 
-/* The catalog estimated the value rather than measured it */
-.label.estimated::before {
-    content: "≈ ";
-}
-
 .input {
     width: 100%;
     min-height: 48px;

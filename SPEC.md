@@ -155,7 +155,6 @@ Reset removes the flag and loads them again.
   healthScore: number | null,
   tags: [], allergens: [],        // ALLERGENS keys
   cooks: [], equipment: [], brand: "",  // catalog keys; names in data.js (equipment: [record.equipment])
-  estimated: [],                  // Food keys the catalog estimated rather than measured
   archived: boolean
 }
 ```
@@ -178,9 +177,8 @@ Reset removes the flag and loads them again.
 - IDs: catalog foods (starter and cloud) keep the catalog id, shared by the RU and EN catalogs; foods the
   user creates get `nextFoodId()`: one less than the smallest id, `-1` first. Editing keeps the id.
 - Catalog records are converted by `refFood()` (see section 6) through `CATALOG_PATHS`: Food key → paths
-  in the record, the first with a value wins (`salt` = `minerals.na / 400`). The same table maps the
-  record's `estimated` paths (`"nutrients.fiber"`, `"sizes.middle"`...) to Food keys; paths without a key
-  (`nutrients.free_salt`) are dropped.
+  in the record, the first with a value wins (`salt` = `minerals.na / 400`). The record's `estimated` (values
+  the catalog estimated rather than measured) is not kept: the user does not need it.
 - Archived foods are excluded from active search, favorites, and quick picks.
 
 ### Catalog record (starter files and cloud)
@@ -545,8 +543,6 @@ Fields:
 - units sit inside the fields of the expanded section (`.unit-field`), localized: nutrients `S.g`
   (cholesterol, caffeine `S.mg`), micros `S[MICRO_UNITS[k]]` (`g`, `mg`, `mcg`); the
   calories/protein/fat/carbs row has none, it is too narrow for «ккал»;
-- «≈» before the label of a value in `food.estimated` (`.label.estimated`, `renderEstimated`; not for a
-  recipe); a value the user enters loses it (`editDishValue`), and the food is saved without that key;
 - allergens: chips of `ALLERGENS`, any number; a food opens with its allergens; a recipe gets the
   allergens of each added ingredient (they can be unselected);
 - ingredients (recipe);
@@ -594,7 +590,7 @@ Name suggestion (new food only):
   methods and equipment line; typing the name hides it until the next answer; filling anything else
   hides it (`updateDish`, chip clicks);
 - a tap opens the food as a copy (`openDishPage({food, action, copy: true})`): every value (name, kind,
-  nutrients, micros, allergens, tags, serving, `estimated`) is in the form, and its other fields (cooks,
+  nutrients, micros, allergens, tags, serving) is in the form, and its other fields (cooks,
   equipment, brand, pieceGrams, aliases) are kept from `dish.base`; saving makes a new food (negative id);
 - an existing food gets no suggestion and no auto-prefill.
 
@@ -626,12 +622,15 @@ Calendar:
 - future dates muted; selected date enlarged;
 - health-colored mark scaled by calories vs goal;
 - normalization/streak text above month;
-- date click rerenders day.
+- date click rerenders day;
+- the chosen day (`#chosen-day`) has the full month: «22 декабря», «22 December» (`getDateText(date,
+  S.monthsGenitive)`); other dates use the short `S.mons`: «22 дек».
 
 Day view:
 
 - rings for calories/protein/fat/carbs;
-- rings for weight/steps/sleep/water; click opens log editor;
+- rings for weight/steps/sleep/water; click opens log editor; for a day without its own steps, sleep or water
+  the editor starts from the day before (`openLogSheet`), and only the check writes it into the day;
 - meal cards show time, type, tags, names, calories, health bar; the names wrap onto more lines (line height 1)
   instead of an ellipsis;
 - meal click opens an editing clone;
