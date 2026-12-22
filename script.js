@@ -2117,14 +2117,21 @@ const frequentPicks = () => {
 
 /* --- Items --- */
 
-const macrosText = (n, g = 1) =>
-    `${fmt(n.calories * g)} ${S.kcal} · ${S.protein[0]} ${fmt(n.protein * g)} · ${S.fat[0]} ${fmt(n.fat * g)} · ${S.carbs[0]} ${fmt(n.carbs * g)}`;
+// Values apart by a gap instead of commas (.spaced): «184 ккал   Б 7   Ж 1   У 40»
+const spacedHtml = (parts) => `<span class="spaced">${parts.map((t) => `<span>${t}</span>`).join("")}</span>`;
+
+const macrosHtml = (n, g = 1) => spacedHtml([
+    `${fmt(n.calories * g)} ${S.kcal}`,
+    `${S.protein[0]} ${fmt(n.protein * g)}`,
+    `${S.fat[0]} ${fmt(n.fat * g)}`,
+    `${S.carbs[0]} ${fmt(n.carbs * g)}`,
+]);
 
 const itemHtml = (item, i) => {
     const n = item.nutrition;
     const g = item.grams / 100;
     const info = n
-        ? `<span class="help right">${macrosText(n, g)}</span>`
+        ? `<span class="help right">${macrosHtml(n, g)}</span>`
         : `<span class="red">${S.notFound}</span>`;
     // An unresolved item has no food
     const food = findFood(item.foodId);
@@ -2150,7 +2157,7 @@ const renderItems = () => {
     mealItems.innerHTML = meal.items.map((item, i) => itemHtml(item, i)).join("");
 
     mealTotal.innerHTML = meal.items.length > 1
-        ? `<div class="small help mono">${macrosText(s)}</div><div>${fmt(s.grams)} ${S.g}</div>`
+        ? `<div class="small help mono">${macrosHtml(s)}</div><div>${fmt(s.grams)} ${S.g}</div>`
         : "";
     renderCta();
     renderSameMeal();
@@ -3105,7 +3112,7 @@ const updateDish = () => {
             input.value = fmt(dst.nutrition[k], DISH_LIMITS[k].decimals);
         });
         ingredientsTotal.innerHTML = dish.ingredients.length > 1
-            ? `<div class="small help mono">${macrosText(dst.nutrition, dst.grams / 100)}</div><div>${fmt(dst.grams)} ${S.g}</div>`
+            ? `<div class="small help mono">${macrosHtml(dst.nutrition, dst.grams / 100)}</div><div>${fmt(dst.grams)} ${S.g}</div>`
             : "";
         renderDishMicro();
     }
@@ -4247,14 +4254,17 @@ window.addEventListener("scroll", hideTip, {passive: true});
 // 26. STATISTICS: 13 CHARTS
 // ==========================================================================
 
-const setChartValue = (id, text) => {
-    $(id).closest(".card").querySelector(".value").textContent = text;
+const setChartValue = (id, html) => {
+    $(id).closest(".card").querySelector(".value").innerHTML = html;
 };
 
-// Summary next to a chart title, "Б 18  Ж 38  У 44 %": an em space between groups
-// and no line break inside one
-const statsText = (groups, unit) =>
-    `${groups.map(([label, value]) => `${label}\u00a0${fmt(value)}`).join("\u2003")}\u00a0${unit}`;
+// Summary next to a chart title, «Б 18   Ж 38   У 44 %»: the groups apart, no line break inside one,
+// the unit after the last
+const statsHtml = (groups, unit) => {
+    const parts = groups.map(([label, value]) => `${label}\u00a0${fmt(value)}`);
+    parts.push(`${parts.pop()}\u00a0${unit}`);
+    return spacedHtml(parts);
+};
 
 const setDayAverage = (id, value, unit, decimals = 0) => {
     setChartValue(
@@ -4428,16 +4438,16 @@ const renderStats = () => {
 
     /* Macros: shares of energy against the goal ratio */
     const macroKeys = Object.keys(KCAL_PER_GRAM);
-    const sharesText = (shares) => statsText(macroKeys.map((k) => [S[k][0], shares[k]]), "%");
+    const sharesHtml = (shares) => statsHtml(macroKeys.map((k) => [S[k][0], shares[k]]), "%");
     const goalShares = macroShares(person.goals);
     renderStackedBars("macros-chart", buckets, sums.map((s) => s && macroShares(s)), macroKeys, MACRO_COLORS, S, {
         unit: "%", max: 100,
-        goal: {lines: [goalShares.protein, goalShares.protein + goalShares.fat], text: sharesText(goalShares)},
+        goal: {lines: [goalShares.protein, goalShares.protein + goalShares.fat], text: sharesHtml(goalShares)},
     });
     const averageShares = Object.fromEntries(
         macroKeys.map((k) => [k, average(loggedSums.map((s) => macroShares(s)?.[k]))]),
     );
-    setChartValue("macros-chart", logged.length ? sharesText(averageShares) : "");
+    setChartValue("macros-chart", logged.length ? sharesHtml(averageShares) : "");
 
     /* Top sources of the chosen nutrient */
     const sources = topSources(rangeItems, sourceKey);
@@ -4451,7 +4461,7 @@ const renderStats = () => {
     else {
         $("sources-chart").innerHTML = `<div class="h-list">${hBarsHtml(
             topList.map((s) => ({
-                label: `${clean(s.name)} · ${fmt(s.amount, sourceDecimals)} ${sourceUnit}`,
+                label: `<span class="small help">${spacedHtml([clean(s.name), `${fmt(s.amount, sourceDecimals)} ${sourceUnit}`])}</span>`,
                 count: s.amount,
                 total: topList[0].amount,
                 text: `${fmt((s.amount / sourceTotal) * 100)}%`,
@@ -4476,7 +4486,7 @@ const renderStats = () => {
     const mealShares = MEAL_TYPES
         .filter((type) => mealCalories[type] > 0)
         .map((type) => [S.mealTypes[type][0], (mealCalories[type] / totalMealCalories) * 100]);
-    setChartValue("meal-type-chart", totalMealCalories ? statsText(mealShares, "%") : "");
+    setChartValue("meal-type-chart", totalMealCalories ? statsHtml(mealShares, "%") : "");
 
     /* Tags: calories per meal, health score or meal count, all meals first for comparison */
     const tagged = [...new Set(rangeMeals.flatMap((m) => m.tags))];
@@ -4524,7 +4534,7 @@ const renderStats = () => {
     const nutrientStats = nutrientSeries
         .map((nutrient) => [nutrient.label[0], average(nutrient.values)])
         .filter(([, avg]) => avg != null);
-    setChartValue("nutrient-chart", nutrientStats.length ? statsText(nutrientStats, "%") : "");
+    setChartValue("nutrient-chart", nutrientStats.length ? statsHtml(nutrientStats, "%") : "");
 
     /* Daily logs are not shown for a single day, the rhythm needs a month */
     if (period === DAY) DAILY_CHARTS.forEach(hideChart);

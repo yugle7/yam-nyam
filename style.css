@@ -262,6 +262,17 @@ body.start #nav-bar {
     margin-left: auto;
 }
 
+/* Values apart by a gap instead of commas, in the color of their line */
+.spaced {
+    display: inline-flex;
+    gap: 12px;
+}
+
+.spaced,
+.spaced span {
+    color: inherit;
+}
+
 .grow {
     flex: 1;
     min-width: 0;
@@ -1713,7 +1724,8 @@ nav > div > button {
     font-weight: 600;
 }
 
-.tip-row span {
+/* The label; the spans of a value keep its color */
+.tip-row > span {
     color: var(--help);
 }
 

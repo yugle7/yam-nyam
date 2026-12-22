@@ -403,7 +403,10 @@ Brand, cooking methods, equipment (keys, names in `data.js`):
   and the day's allergens show no brand.
 - Meal item cards (`#meal-items`, `itemHtml`): the name, then the brand in small accent letters
   («Латте <small accent>KFC</small>»), and the `foodDetails` line under it (one line, ellipsis), all in one
-  `.name` block; grams stay level with the name.
+  `.name` block; grams stay level with the name. Under them calories and macros (`macrosHtml`), apart by a
+  12px gap instead of commas: «184 ккал   Б 7   Ж 1   У 40» (`spacedHtml`, `.spaced`); so are the total
+  line under the items and the ingredients, the sources chart labels («Гречка   120 г») and the summaries
+  of the macros, meals and nutrients charts.
 - `foodDetails(food)`: cooking methods, then equipment, comma-separated: «жареное, сковорода»; small grey
   line under the name in search results, quick lists, meal item cards, portion sheet (`#portion-info`) and
   the dish-form suggestion. Not in the diary.
@@ -652,7 +655,7 @@ Periods: day, week (default), month; previous/next range; period change resets t
 
 | Chart ID | Content |
 | --- | --- |
-| `calories-chart` | Intake, target, 7-day average in week view |
+| `calories-chart` | Intake, target, 7-day average in week view (legend «Сглажено» / «Smoothed») |
 | `macros-chart` | Stacked bars: protein/fat/carbs shares of their energy, dashed goal ratio |
 | `sources-chart` | Top 7 foods by calories/sugar/salt/satFat (`source-mode`), share of total |
 | `meal-type-chart` | Stacked bars: calories by meal type |
@@ -667,7 +670,8 @@ Periods: day, week (default), month; previous/next range; period change resets t
 | `micro-chart` | Micronutrient %DV bars: red < 50%, yellow < 100%, green; note on own foods without micro |
 
 - A chart title (`.card h3`) has the name on the left and its summary value (`.value`, `setChartValue`) on
-  the right edge, on one baseline.
+  the right edge, on one baseline; groups of a summary (`statsHtml`) are apart by the 12px gap, «Б 18   Ж 38
+  У 44 %».
 - A chart of a single quantity (water, sleep, steps, health, calories outside the week) has no
   legend. Dashed norm/goal lines have no label and no legend item: their value is in the tooltip.
 - Water, weight, sleep and steps are hidden in the day period; the heatmap is shown for the month

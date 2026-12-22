@@ -551,7 +551,7 @@ window.TRANSLATIONS = {
         norm: "Норма",
         calendarNorm: (days) =>
             `${days} ${ruDays(days)} в норме по калориям`,
-        sevenDaysAverage: "Среднее за 7 дней",
+        sevenDaysAverage: "Сглажено",
         consumed: "Получено",
         trend: "Тренд",
         weighIns: "Взвешивания",
@@ -1155,7 +1155,7 @@ window.TRANSLATIONS = {
         norm: "Goal",
         calendarNorm: (days) =>
             `${days} normal ${days === 1 ? "day" : "days"} in a row`,
-        sevenDaysAverage: "7-day average",
+        sevenDaysAverage: "Smoothed",
         consumed: "Consumed",
         trend: "Trend",
         weighIns: "Weigh-ins",
