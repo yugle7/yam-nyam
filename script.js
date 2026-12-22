@@ -1148,7 +1148,7 @@ const chartTip = $("chart-tip");
 // ==========================================================================
 
 const setLanguage = () => {
-    lang = navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en";
+    lang = "en"; //navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en";
     document.documentElement.lang = lang;
     S = translations[lang];
 
@@ -3308,6 +3308,7 @@ const renderLogRings = () => {
 
 const renderDayRings = () => {
     const s = sumMeals(getDateKey(date));
+
     if (!s) return (dayRings.innerHTML = "");
     const g = person.goals;
 

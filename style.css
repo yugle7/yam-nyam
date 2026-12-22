@@ -249,6 +249,11 @@ body.start #nav-bar {
     justify-content: center;
 }
 
+#chosen-day {
+    word-spacing: 8px;
+    padding-bottom: 20px;
+}
+
 .left {
     text-align: left;
 }
