@@ -250,7 +250,7 @@ body.start #nav-bar {
 }
 
 #chosen-day {
-    word-spacing: 8px;
+    word-spacing: 6px;
     padding-bottom: 20px;
 }
 
@@ -1342,6 +1342,11 @@ nav > div > button {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 8px;
+}
+
+/* A day without meals: no rings and no padding of them */
+#day-rings:empty {
+    display: none;
 }
 
 .ring {

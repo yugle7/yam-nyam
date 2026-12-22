@@ -1207,7 +1207,7 @@ window.TRANSLATIONS = {
             "November",
             "December",
         ],
-        // After a day number: «22 December»
+        // After a day number: «22 december»
         monthsGenitive: [
             "january",
             "february",

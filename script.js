@@ -1148,7 +1148,7 @@ const chartTip = $("chart-tip");
 // ==========================================================================
 
 const setLanguage = () => {
-    lang = "en"; //navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en";
+    lang = navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en";
     document.documentElement.lang = lang;
     S = translations[lang];
 

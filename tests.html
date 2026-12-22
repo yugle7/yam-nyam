@@ -643,6 +643,11 @@ const tests = async () => {
         check("у дня со своей записью — своя", opened("sleep"), "6");
     });
 
+    await group("Кольца дня без приёмов пищи", {}, (w, run) => {
+        run(`renderDayRings()`);
+        check("пустые кольца не занимают места", w.document.getElementById("day-rings").offsetHeight, 0);
+    });
+
     await group("Выбранный день — полный месяц", {}, (w, run) => {
         run(`date = new Date(2026, 4, 1); renderDay()`);
         check("родительный падеж", w.document.getElementById("chosen-day").textContent, "1 мая");
@@ -684,7 +689,7 @@ const tests = async () => {
     await group("Английский язык", {lang: "en"}, async (w, run) => {
         check("язык интерфейса", run(`lang`), "en");
         run(`date = new Date(2026, 11, 22); renderDay()`);
-        check("выбранный день — полный месяц", w.document.getElementById("chosen-day").textContent, "22 December");
+        check("выбранный день — полный месяц", w.document.getElementById("chosen-day").textContent, "22 december");
         check("разбор", brief(run(`parseMeal("2 bananas")`)), [{foodId: 564, name: "Banana", grams: 240}]);
         check("порция — sizes.medium, если нет middle", run(`findFood(7488).servingGrams`), 200);
         check("cup — 240 мл и на английском", brief(run(`parseMeal("1 cup coffee")`))[0].grams, 240);

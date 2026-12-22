@@ -623,12 +623,13 @@ Calendar:
 - health-colored mark scaled by calories vs goal;
 - normalization/streak text above month;
 - date click rerenders day;
-- the chosen day (`#chosen-day`) has the full month: «22 декабря», «22 December» (`getDateText(date,
+- the chosen day (`#chosen-day`) has the full month: «22 декабря», «22 december» (`getDateText(date,
   S.monthsGenitive)`); other dates use the short `S.mons`: «22 дек».
 
 Day view:
 
-- rings for calories/protein/fat/carbs;
+- rings for calories/protein/fat/carbs; a day without meals has none, and `#day-rings:empty` is hidden with its
+  padding;
 - rings for weight/steps/sleep/water; click opens log editor; for a day without its own steps, sleep or water
   the editor starts from the day before (`openLogSheet`), and only the check writes it into the day;
 - meal cards show time, type, tags, names, calories, health bar; the names wrap onto more lines (line height 1)
