@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8"/>
+    <title>Tests</title>
+    <style>
+        body { font: 14px/1.5 system-ui, sans-serif; margin: 16px; }
+        .pass { color: #2a7a2a; }
+        .fail { color: #c0392b; }
+        iframe { position: absolute; left: -10000px; width: 375px; height: 700px; }
+    </style>
+</head>
+<body>
+<h1 id="summary">…</h1>
+<ol id="results"></ol>
+<script>
+// Autotests. Each group loads the app into a fresh hidden iframe, where storage, photos, the service
+// worker and the network are replaced: the real data of the app is never touched.
+
+/* --- Test data in the format of the cloud function --- */
+
+const n = (energy, protein = 0, fat = 0, carbohydrate = 0, extra = {}) =>
+    ({energy, protein, fat, carbohydrate, ...extra});
+
+const STARTER = {
+    ru: [
+        {id: 3216, name: "гречка", names: ["гречневая каша"], nutrients: n(110, 4.2, 1.1, 21.3, {fiber: 2.7}),
+            sizes: {middle: 200, cup: 190, tbsp: 20}, allergens: ["buckwheat"], cooks: ["boiled"],
+            estimated: ["nutrients.fiber", "sizes.middle", "nutrients.free_salt"]},
+        {id: 1001, name: "яйцо куриное", names: ["яйцо", "яйца"], nutrients: n(143, 12.6, 9.5, 0.7),
+            sizes: {piece: 55}, allergens: ["eggs"]},
+        {id: 1002, name: "кофе", nutrients: n(2, 0.3, 0, 0, {caffeine: 40}), sizes: {middle: 200}},
+        {id: 1003, name: "молоко 3,2%", names: ["молоко"], nutrients: n(60, 2.9, 3.2, 4.7, {sugar: 4.7}),
+            sizes: {cup: 250}, allergens: ["cowsMilk", "lactose"]},
+        {id: 1004, name: "мед", nutrients: n(304, 0.3, 0, 82, {sugar: 82}), sizes: {tbsp: 21, tsp: 7},
+            allergens: ["honey"]},
+        {id: 1005, name: "гречневая каша на молоке", kind: "dish", nutrients: n(130, 4.5, 3.5, 20),
+            allergens: ["buckwheat", "cowsMilk"]},
+        {id: 1006, name: "рисовая каша на молоке", kind: "dish", nutrients: n(115, 3, 3, 19),
+            allergens: ["rice", "cowsMilk"]},
+        {id: 1007, name: "масло подсолнечное", nutrients: n(899, 0, 99.9), sizes: {tbsp: 14}},
+        {id: 1008, name: "вода", nutrients: n(0, 0, 0, 0, {water: 100})},
+        {id: 1009, name: "яблоко", nutrients: n(52, 0.3, 0.2, 13.8, {sugar: 10.4, fiber: 2.4}),
+            sizes: {piece: 180}},
+        {id: 1010, name: "латте", brand: "kfc", nutrients: n(54, 2.9, 2.9, 4.5), cooks: ["brewed"],
+            equipment: "microwave", sizes: {large: 400}},
+    ],
+    en: [
+        {id: 564, name: "banana", nutrients: n(89, 1.1, 0.3, 22.8, {sugar: 12.2}), sizes: {piece: 120, cup: 140},
+            allergens: ["banana"]},
+        {id: 10862, name: "oat porridge", names: ["porridge", "oatmeal"], kind: "dish",
+            nutrients: n(71, 2.5, 1.5, 12), sizes: {middle: 250}, allergens: ["oats"]},
+        {id: 7488, name: "chicken breast", nutrients: n(165, 31, 3.6, 0), sizes: {medium: 200, piece: 150},
+            allergens: ["chicken"]},
+        {id: 1002, name: "coffee", nutrients: n(2, 0.3, 0, 0, {caffeine: 40}), sizes: {middle: 240}},
+    ],
+};
+
+const CLOUD = {
+    ru: {
+        "хинкали": {id: 2001, name: "хинкали", kind: "dish", nutrients: n(235, 11, 10, 25),
+            allergens: ["gluten", "redMeat"], cooks: ["boiled"], confidence: 0.98},
+        "сырники": {id: 17838, name: "сырники", kind: "dish", brand: "kfc", nutrients: n(220, 15, 9, 20),
+            allergens: ["cowsMilk", "eggs"], sizes: {middle: 66}, confidence: 0.95},
+        "apple": {id: 2002, name: "fanta apple", brand: "fanta", nutrients: n(48, 0, 0, 12), confidence: 0.85},
+        "вино белое": {id: 2003, name: "сухое белое вино", nutrients: n(82, 0.1, 0, 2.6, {alcohol: 10.3}),
+            allergens: ["sulfites"], confidence: 0.9},
+        "салат": {id: 2004, name: "салат овощной", kind: "dish", nutrients: n(40, 1, 2, 4), confidence: 0.87},
+        // Like the foods of the user: гречка 0.8, оливье 0.8
+        "греча": {id: 2005, name: "греча", nutrients: n(330, 12, 3, 62), confidence: 0.83},
+        "оливъе": {id: 2006, name: "салат оливье", names: ["оливъе"], kind: "dish", nutrients: n(198, 5, 16, 8),
+            confidence: 0.9},
+    },
+    en: {
+        "milk": {id: 1003, name: "milk", nutrients: n(60, 2.9, 3.2, 4.7), allergens: ["cowsMilk"], confidence: 1},
+    },
+};
+
+/* --- The app in a sandbox --- */
+
+const appFiles = Promise.all(["index.html", "data.js", "script.js"].map(
+    (path) => fetch(path, {cache: "no-store"}).then((r) => r.text()),
+));
+
+const json = (value, status = 200) =>
+    new Response(JSON.stringify(value), {status, headers: {"Content-Type": "application/json"}});
+
+// Answers of the cloud function, the starter foods and the backup function
+const fakeFetch = (lang, server) => async (url, options = {}) => {
+    if (server.offline) throw new TypeError("offline");
+    url = new URL(url, location.href);
+    if (url.pathname.endsWith(`/foods/${lang}.jsonl`))
+        return new Response(STARTER[lang].map((r) => JSON.stringify(r)).join("\n"));
+    if (server.backup && url.href.startsWith(server.backup)) {
+        if (options.method === "POST") {
+            const {id, data} = JSON.parse(options.body);
+            server.backups[id] = data;
+            return json({});
+        }
+        const data = server.backups[url.searchParams.get("id")];
+        return data ? json({data}) : json({}, 404);
+    }
+    const query = url.searchParams.get("query");
+    if (query != null) {
+        server.queries.push(query);
+        server.urls.push(url.origin + url.pathname);
+        const r = CLOUD[lang][query];
+        return r ? json(r) : json(null, 404);
+    }
+    throw new TypeError("offline");
+};
+
+// Runs in the iframe before the app scripts
+window.setupFrame = (w, {lang, storage, offline}) => {
+    const data = new Map(Object.entries(storage).map(([k, v]) => [k, JSON.stringify(v)]));
+    const server = {queries: [], urls: [], backups: {}, backup: null, offline};
+    Object.defineProperty(w, "localStorage", {
+        value: {
+            getItem: (k) => (data.has(k) ? data.get(k) : null),
+            setItem: (k, v) => data.set(k, String(v)),
+            removeItem: (k) => data.delete(k),
+        },
+    });
+    Object.defineProperty(w, "indexedDB", {value: undefined});
+    Object.defineProperty(w.navigator, "language", {value: lang});
+    Object.defineProperty(w.navigator, "serviceWorker", {value: undefined});
+    Object.defineProperty(w.navigator, "storage", {value: undefined});
+    Object.defineProperty(w.navigator, "clipboard", {value: {writeText: async (text) => (w.testState.clipboard = text)}});
+    Object.defineProperty(w.navigator, "share", {value: async (data) => (w.testState.shared = data)});
+    w.fetch = fakeFetch(lang, server);
+    w.testState = {data, server, errors: []};
+    w.addEventListener("error", (e) => w.testState.errors.push(e.message));
+    w.addEventListener("unhandledrejection", (e) => w.testState.errors.push(String(e.reason)));
+};
+
+const loadApp = async ({lang = "ru", storage = {}, offline = false} = {}) => {
+    const [html, dataJs, scriptJs] = await appFiles;
+    const options = JSON.stringify({lang, storage, offline});
+    const scripts = `<script>parent.setupFrame(window, ${options})<\/script>
+<script>${dataJs}<\/script>
+<script>${scriptJs}<\/script>`;
+    const doc = html
+        .replace("<head>", `<head><base href="${location.href}">`)
+        .replace(/<script src="[^"]*"><\/script>\s*/g, "")
+        .replace("</body>", `${scripts}</body>`);
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    await new Promise((resolve) => {
+        frame.onload = resolve;
+        frame.srcdoc = doc;
+    });
+    const w = frame.contentWindow;
+    w.run = (code) => w.eval(code);
+    w.close = () => frame.remove();
+    if (!offline) await until(() => w.testState.data.has("starterFoods"));
+    return w;
+};
+
+/* --- Runner --- */
+
+let passed = 0;
+let failed = 0;
+
+const report = (ok, name, details = "") => {
+    ok ? passed++ : failed++;
+    const li = document.createElement("li");
+    li.className = ok ? "pass" : "fail";
+    li.textContent = ok ? name : `${name}: ${details}`;
+    $results.append(li);
+};
+
+const $results = document.getElementById("results");
+
+const check = (name, actual, expected) => {
+    const a = JSON.stringify(actual);
+    const e = JSON.stringify(expected);
+    report(a === e, name, `ожидалось ${e}, получено ${a}`);
+};
+
+const until = async (fn, ms = 3000) => {
+    for (const start = Date.now(); Date.now() - start < ms; await new Promise((r) => setTimeout(r, 20)))
+        if (fn()) return true;
+    return false;
+};
+
+const group = async (title, options, fn) => {
+    const w = await loadApp(options);
+    try {
+        await fn(w, (code) => w.eval(code));
+    } catch (e) {
+        report(false, title, e.stack || e);
+    }
+    check(`${title}: без ошибок в приложении`, w.testState.errors, []);
+    w.close();
+};
+
+// Items without the volatile fields
+const brief = (items) => items.map(({foodId, name, grams}) => ({foodId, name, grams}));
+
+// A stored meal n days from today at hour h
+const storedMeal = (n, h, type, items, tags = []) => {
+    const d = new Date();
+    d.setDate(d.getDate() + n);
+    d.setHours(h, 0, 0, 0);
+    const key = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+    return {created: d.getTime(), eaten: d.getTime(), key, type, items, tags, photoId: null, note: ""};
+};
+
+// The storage of the app, to load it again
+const storageOf = (w) => Object.fromEntries([...w.testState.data].map(([k, v]) => [k, JSON.parse(v)]));
+
+// A new food through the dish form
+const createFood = (run, name, calories) => run(`openMeal(newMeal(), true);
+    openDishPage({name: ${JSON.stringify(name)}, action: {type: "add"}});
+    dishInputs.calories.value = "${calories}"; dishSave.onclick(); meal.items.at(-1).foodId`);
+
+/* --- Tests --- */
+
+const tests = async () => {
+    await group("Разбор текста", {}, (w, run) => {
+        check("гречка, яйца, кофе", brief(run(`parseMeal("гречка 200 г, 2 яйца, кофе")`)), [
+            {foodId: 3216, name: "Гречка", grams: 200},
+            {foodId: 1001, name: "Яйцо куриное", grams: 110},
+            {foodId: 1002, name: "Кофе", grams: 200},
+        ]);
+        check("молоко 3.2% — вид молока, а не количество", brief(run(`parseMeal("молоко 3.2%")`))[0].foodId, 1003);
+        check("стакан молока — sizes.cup", brief(run(`parseMeal("стакан молока")`))[0].grams, 250);
+        check("ложка мёда — sizes.tbsp", brief(run(`parseMeal("ложка мёда")`))[0].grams, 21);
+        check("чайная ложка мёда — sizes.tsp", brief(run(`parseMeal("1 ч.л. мёда")`))[0].grams, 7);
+        check("100 мл масла — плотность tbsp / 15 без стакана", brief(run(`parseMeal("100 мл масла подсолнечного")`))[0].grams, 93);
+        check("240 мл молока — плотность cup / 240, 250 г", brief(run(`parseMeal("молоко 3,2% 240 мл")`))[0].grams, 250);
+        check("200 мл воды — плотность 1", brief(run(`parseMeal("200 мл воды")`))[0].grams, 200);
+        check("стакан яблок — 240 мл × 1", brief(run(`parseMeal("стакан яблок")`))[0].grams, 240);
+        check("слабое совпадение ждёт облако: греча ≈ гречка на 0,8", run(`parseMeal("греча")`)[0].foodId, null);
+        check("«гречневая каша на молоке» не путается с рисовой",
+            brief(run(`parseMeal("гречневая каша на молоке")`))[0].foodId, 1005);
+    });
+
+    await group("Суммы и полезность", {}, (w, run) => {
+        const s = run(`sumItems(parseMeal("гречка 200 г, 2 яйца"))`);
+        check("калории приёма", Math.round(s.calories), Math.round(220 + 1.1 * 143));
+        check("белок приёма", +s.protein.toFixed(1), +(8.4 + 1.1 * 12.6).toFixed(1));
+        check("полезность: только калории",
+            run(`computeHealth({calories: 100, protein: 0, fiber: 0, sugar: 0, freeSugar: 0, salt: 0, satFat: 0})`), 96);
+        check("полезность: сахар снижает оценку",
+            run(`computeHealth({calories: 300, protein: 0, fiber: 0, sugar: 60, freeSugar: 0, salt: 0, satFat: 0})`) < 30, true);
+    });
+
+    await group("Поиск", {}, (w, run) => {
+        check("начало слова", run(`rankFoods("греч")[0].food.id`), 3216);
+        check("синоним", run(`rankFoods("яйца")[0].food.id`), 1001);
+        check("ничего похожего", run(`rankFoods("шоколад").length`), 0);
+    });
+
+    await group("Облако", {}, async (w, run) => {
+        run(`openMeal(newMeal(), true); mealText.value = "хинкали 3 шт"; applyParse()`);
+        check("сначала позиция не распознана", run(`meal.items[0].foodId`), null);
+        await until(() => run(`meal.items[0].foodId != null`));
+        check("облако распознало хинкали", run(`meal.items[0].name`), "Хинкали");
+        check("слабый ответ отброшен: apple → Fanta Apple", await run(`fetchCloudFood("apple")`), null);
+        const f = await run(`fetchCloudFood("сырники")`);
+        check("ключи записи облака", [f.id, f.allergens, f.cooks, f.equipment, f.brand],
+            [17838, ["cowsMilk", "eggs"], [], [], "kfc"]);
+        check("запрос ушёл в функцию языка", w.testState.server.queries.includes("сырники"), true);
+    });
+
+    await group("Блюда пользователя", {}, async (w, run) => {
+        check("начальные блюда загружены", run(`foods.length`), STARTER.ru.length);
+        check("с ключами каталога", run(`findFood(1010).brand`), "kfc");
+        w.testState.server.offline = true;
+        check("поиск без сети находит их", run(`rankFoods("греч")[0].food.id`), 3216);
+        w.testState.server.offline = false;
+
+        run(`openMeal(newMeal(), true); mealText.value = "хинкали 3 шт"; applyParse()`);
+        await until(() => run(`meal.items[0].foodId != null`));
+        check("облачное блюдо в несохранённом приёме — не в foods", run(`foods.some((f) => f.id === 2001)`), false);
+        run(`saveMeal()`);
+        check("после сохранения — в foods", run(`foods.some((f) => f.id === 2001)`), true);
+        check("и в хранилище", JSON.parse(w.testState.data.get("foods")).some((f) => f.id === 2001), true);
+
+        run(`const i = foods.findIndex((f) => f.id === 2001); foods[i] = {...foods[i], archived: true}; saveFoods()`);
+        check("удалённое не ищется", run(`rankFoods("хинкали").length`), 0);
+        run(`openMeal(newMeal(), true); mealText.value = "хинкали"; applyParse()`);
+        await until(() => run(`meal.items[0].foodId != null`));
+        run(`saveMeal()`);
+        check("снова выбранное из облака восстановлено, без дубля",
+            run(`foods.filter((f) => f.id === 2001).map((f) => f.archived)`), [false]);
+
+        const found = await run(`fetchCloudFood("сырники")`);
+        run(`mergeCloudFood`)(found);
+        run(`toggleFavorite(17838)`);
+        check("облачное блюдо в избранном — в foods", run(`foods.some((f) => f.id === 17838)`), true);
+
+        check("своё блюдо: id −1", createFood(run, "мой салат", 50), -1);
+        check("следующее: id −2", createFood(run, "мой суп", 30), -2);
+        run(`openDishPage({food: findFood(3216), action: {type: "edit"}}); dishName.value = "Гречка рассыпчатая";
+            dishSave.onclick()`);
+        const edited = run(`findFood(3216)`);
+        check("правка сохраняет id и поля", [edited.ru, edited.aliases, edited.cooks],
+            ["Гречка рассыпчатая", ["гречневая каша"], ["boiled"]]);
+        check("правка не добавляет блюдо", run(`foods.filter((f) => f.id === 3216).length`), 1);
+    });
+
+    await group("Блюда пользователя важнее облачных", {}, async (w, run) => {
+        createFood(run, "винегрет", 75);
+        createFood(run, "оливье", 198);
+        check("своё блюдо от 0,85 — без облака: венегрет ≈ винегрет на 0,875",
+            brief(run(`parseMeal("венегрет")`))[0].foodId, -1);
+        run(`openSearch("meal", {query: "венегрет"})`);
+        check("поиск не спрашивает облако", w.testState.server.queries.includes("венегрет"), false);
+        run(`closeSheet()`);
+
+        run(`openMeal(newMeal(), true); mealText.value = "греча"; applyParse()`);
+        await until(() => run(`meal.items[0].foodId != null`));
+        check("облако 0,83 против своих 0,8 — своё", run(`meal.items[0].foodId`), 3216);
+        run(`openMeal(newMeal(), true); mealText.value = "оливъе"; applyParse()`);
+        await until(() => run(`meal.items[0].foodId != null`));
+        check("облако 0,9 против своих 0,8 — облачное", run(`meal.items[0].foodId`), 2006);
+        run(`mergeCloudFood`)(await run(`fetchCloudFood("хинкали")`));
+        createFood(run, "хинкали", 230);
+        check("при равной уверенности своё раньше облачного",
+            run(`rankFoods("хинкали").map((m) => [m.food.id, m.confidence])`), [[-3, 1], [2001, 1]]);
+    });
+
+    await group("Первый запуск без сети", {offline: true}, async (w, run) => {
+        check("начальных блюд нет", run(`foods.length`), 0);
+        createFood(run, "мой салат", 50);
+        const next = await loadApp({storage: storageOf(w)});
+        check("при следующем запуске догружены", next.eval(`foods.length`), STARTER.ru.length + 1);
+        check("своё блюдо на месте", next.eval(`findFood(-1).ru`), "мой салат");
+        next.close();
+    });
+
+    await group("Бренд, способы приготовления и оборудование", {}, async (w, run) => {
+        check("название с брендом", run(`foodName(findFood(1010))`), "Латте - KFC");
+        check("серая строка", run(`foodDetails(findFood(1010))`), "заваренное, микроволновка");
+        check("неизвестный ключ не показывается",
+            run(`foodDetails({cooks: ["boiled", "noSuchKey"], equipment: ["noSuchThing"]})`), "вареное");
+        check("без способов — пусто", run(`foodDetails(findFood(1001))`), "");
+        run(`openMeal(newMeal(), true); openSearch("meal", {query: "латте"})`);
+        const result = w.document.querySelector("#search-results .result");
+        check("в поиске — название и строка", [...result.querySelectorAll(".col > span")].slice(0, 2).map((s) => s.textContent),
+            ["Латте - KFC", "заваренное, микроволновка"]);
+        run(`closeSheet(); mealText.value = "латте"; applyParse()`);
+        check("в карточке приёма — только название с брендом",
+            w.document.querySelector("#meal-items .card-item").innerText.includes("микроволновка"), false);
+        run(`openPortion(0)`);
+        check("в окне порции — строка", w.document.getElementById("portion-info").textContent, "заваренное, микроволновка");
+    });
+
+    await group("Ответ облака: порядок слов и оценённые значения", {}, async (w, run) => {
+        const resembles = (query, name) => run(`resemblesQuery`)({name}, query);
+        check("вино белое → сухое белое вино", resembles("вино белое", "сухое белое вино"), true);
+        check("йогурт клубничный → клубничный йогурт 1%", resembles("йогурт клубничный", "клубничный йогурт 1%"), true);
+        check("apple → fanta apple — нет", resembles("apple", "fanta apple"), false);
+        check("суп → приправа для супа — нет", resembles("суп", "приправа для супа"), false);
+        check("хлеб → банановый хлеб — нет", resembles("хлеб", "банановый хлеб"), false);
+
+        check("оценённые поля блюда", run(`findFood(3216).estimated`), ["fiber", "servingGrams"]);
+        run(`openMeal(newMeal(), true); openDishPage({food: findFood(3216), action: {type: "edit"}})`);
+        const marked = () => [...w.document.querySelectorAll("#dish-page .label.estimated")].map((l) => l.dataset.i18n);
+        check("в форме — «≈» у этих полей", marked(), ["servingGrams", "fiber"]);
+        run(`dishInputs.fiber.value = "3"; dishInputs.fiber.dispatchEvent(new Event("input"))`);
+        check("изменённое значение — без «≈»", marked(), ["servingGrams"]);
+        run(`dishSave.onclick()`);
+        check("и сохраняется без него", run(`findFood(3216).estimated`), ["servingGrams"]);
+    });
+
+    await group("Аллергены в поиске и окне порции", {storage: {person: {allergens: ["cowsMilk", "lactose"]}}},
+        async (w, run) => {
+            check("аллергены пользователя в блюде", run(`userAllergens(findFood(1003))`), ["cowsMilk", "lactose"]);
+            run(`openMeal(newMeal(), true); openSearch("meal", {query: "мол"})`);
+            const names = [...w.document.querySelectorAll("#search-results .result .col > span:first-child")];
+            check("в поиске название красное", names.map((s) => [s.textContent, s.classList.contains("red")]),
+                [["Молоко 3,2%", true]]);
+            run(`closeSheet(); openSearch("meal", {query: ""})`);
+            const all = [...w.document.querySelectorAll("#search-results .result .col > span:first-child")];
+            check("красные — только блюда с ними", all.filter((s) => s.classList.contains("red")).map((s) => s.textContent),
+                ["Гречневая каша на молоке", "Молоко 3,2%", "Рисовая каша на молоке"]);
+            run(`closeSheet(); mealText.value = "молоко 3,2%, кофе"; applyParse(); openPortion(0)`);
+            check("перечень в окне порции", w.document.getElementById("portion-allergens").textContent,
+                "Аллергены: коровье молоко, лактоза");
+            run(`closeSheet(); openPortion(1)`);
+            check("у блюда без них — пусто", w.document.getElementById("portion-allergens").textContent, "");
+        });
+
+    await group("Подсказка при вводе названия нового блюда", {}, async (w, run) => {
+        const suggestion = w.document.getElementById("dish-suggestion");
+        const type = (name) => run(`dishName.value = ${JSON.stringify(name)}; dishName.dispatchEvent(new Event("input"))`);
+        const newDish = (name) => {
+            run(`openMeal(newMeal(), true); openDishPage({action: {type: "add"}})`);
+            type(name);
+            return until(() => !suggestion.classList.contains("hidden"));
+        };
+
+        await newDish("сырники");
+        check("из облака — с брендом", suggestion.innerText.split("\n"), ["Сырники - KFC"]);
+        suggestion.click();
+        check("перенос всех значений", [run(`dishName.value`), run(`dishInputs.calories.value`), run(`dishServing.value`),
+            run(`[...dish.allergens]`)], ["Сырники", "220", "66", ["cowsMilk", "eggs"]]);
+        run(`dishSave.onclick()`);
+        const saved = run(`foods.at(-1)`);
+        check("сохраняется новое блюдо с отрицательным id и брендом", [saved.id, saved.brand, saved.kind], [-1, "kfc", "dish"]);
+
+        await newDish("гречка");
+        check("своё блюдо — со строкой способов", suggestion.innerText.split("\n"), ["Гречка", "вареное"]);
+        suggestion.click();
+        run(`dishSave.onclick()`);
+        check("копия своего блюда", [run(`foods.at(-1).id`), run(`foods.at(-1).cooks`), run(`findFood(3216).id`)],
+            [-2, ["boiled"], 3216]);
+
+        createFood(run, "мой салат", 50);
+        await newDish("мой салат");
+        check("«мой салат» есть у пользователя", suggestion.innerText, "мой салат");
+
+        run(`openMeal(newMeal(), true); openDishPage({action: {type: "add"}})`);
+        run(`dishInputs.calories.value = "100"; dishInputs.calories.dispatchEvent(new Event("input"))`);
+        type("гречка");
+        check("после ввода калорий подсказки нет", await until(() => !suggestion.classList.contains("hidden"), 1000), false);
+
+        run(`openMeal(newMeal(), true); openDishPage({food: findFood(1002), action: {type: "edit"}})`);
+        type("гречка");
+        check("у существующего блюда подсказки нет", await until(() => !suggestion.classList.contains("hidden"), 1000), false);
+    });
+
+    await group("Стартовый экран", {}, async (w, run) => {
+        const d = w.document;
+        check("чистое устройство — экран профиля", [d.body.classList.contains("start"), run(`page.id`)], [true, "person-page"]);
+        check("пол по умолчанию — мужской", d.querySelector("#sex .active").dataset.sex, "male");
+        check("нормы и навигация скрыты", [d.querySelector("#nav-bar").offsetParent, d.getElementById("goal-calories").offsetParent],
+            [null, null]);
+        run(`heightInput.value = "182"`);
+        d.getElementById("start-done").click();
+        check("после «Готово» — дневник", [d.body.classList.contains("start"), run(`page.id`)], [false, "diary-page"]);
+        check("профиль сохранён", JSON.parse(w.testState.data.get("person")).height, 182);
+        const next = await loadApp({storage: storageOf(w)});
+        check("повторный запуск — сразу дневник", [next.document.body.classList.contains("start"), next.eval(`page.id`)],
+            [false, "diary-page"]);
+        next.close();
+    });
+
+    // Saved meals refer to foods: the storage after the starter foods are loaded
+    const first = await loadApp();
+    const withFoods = storageOf(first);
+    first.close();
+    const breakfast = [{foodId: 3216, grams: 150}, {foodId: 1002, grams: 200}];
+    await group("Повторить вчерашний приём", {storage: {...withFoods, meals: [storedMeal(-1, 8, 1, breakfast, ["дома"]),
+        storedMeal(-1, 13, 2, [{foodId: 1009, grams: 180}])]}}, async (w, run) => {
+        const same = w.document.getElementById("meal-same");
+        const morning = `openMeal({...newMeal(), eaten: ${storedMeal(0, 8).eaten}, key: ${storedMeal(0, 8).key}, type: 1}, true)`;
+        run(morning);
+        check("утро с завтраком вчера — подсказка", same.textContent,
+            `Как вчера: Гречка, Кофе · ${Math.round(1.5 * 110 + 2 * 2)} ккал`);
+        run(`mealText.value = "ябл"; mealText.dispatchEvent(new Event("input"))`);
+        check("текст скрывает подсказку", same.classList.contains("hidden"), true);
+        run(morning);
+        same.click();
+        check("нажатие — те же блюда и вес", run(`meal.items.map(({foodId, grams}) => [foodId, grams])`), [[3216, 150], [1002, 200]]);
+        check("и теги", run(`[...mealTags]`), ["дома"]);
+        check("позиции скрывают подсказку", same.classList.contains("hidden"), true);
+
+        run(`openMeal(structuredClone(meals[1]), false)`);
+        check("у нового приёма подсказки нет, у сохранённого — «Повторить»",
+            [same.classList.contains("hidden"), w.document.getElementById("meal-repeat").classList.contains("hidden")], [true, false]);
+        w.document.getElementById("meal-repeat").click();
+        check("«Повторить» — новый приём сегодня с теми же блюдами",
+            [run(`meal.created`), run(`meal.key`), run(`meal.items.map((i) => i.foodId)`)], [undefined, storedMeal(0, 8).key, [1009]]);
+    });
+
+    await group("Утро без завтраков за неделю", {storage: {...withFoods, meals: [storedMeal(-8, 8, 1, breakfast),
+        storedMeal(-1, 13, 2, breakfast)]}}, async (w, run) => {
+        run(`openMeal({...newMeal(), eaten: ${storedMeal(0, 8).eaten}, key: ${storedMeal(0, 8).key}, type: 1}, true)`);
+        check("подсказки нет", w.document.getElementById("meal-same").classList.contains("hidden"), true);
+    });
+
+    await group("Копия на сервере и восстановление по ключу", {}, async (w, run) => {
+        const d = w.document;
+        const server = w.testState.server;
+        server.backup = new URL(run(`BACKUP_API_URL`)).href;
+        run(`openMeal(newMeal(), true); mealText.value = "гречка 200 г, кофе"; applyParse(); saveMeal()`);
+        createFood(run, "мой салат", 50);
+        run(`saveMeal(); renderPage("settings")`);
+        d.getElementById("backup").click();
+        const key = run(`read("backupKey")`);
+        check("ключ: 32 символа без I, L, O, U", /^[0-9a-hjkmnp-tv-z]{32}$/.test(key), true);
+        check("ключ сразу в буфере, группами по 4", w.testState.clipboard, key.match(/.{4}/g).join("-"));
+        await until(() => d.getElementById("backup-status").textContent === run(`S.backupSaved`));
+        check("копия сохранена", d.getElementById("backup-status").textContent, run(`S.backupSaved`));
+        check("на сервере — по первым 12 символам", Object.keys(server.backups), [key.slice(0, 12)]);
+        check("пароль на сервер не уходит, данные зашифрованы",
+            [JSON.stringify(server.backups).includes(key.slice(12)), atob(server.backups[key.slice(0, 12)]).includes("meals")],
+            [false, false]);
+        const first = server.backups[key.slice(0, 12)];
+        d.getElementById("backup").click();
+        await until(() => server.backups[key.slice(0, 12)] !== first);
+        check("повторное сохранение — тот же ключ, новый IV",
+            [run(`read("backupKey")`), Object.keys(server.backups).length, server.backups[key.slice(0, 12)] !== first], [key, 1, true]);
+        d.getElementById("backup-share").click();
+        await until(() => w.testState.shared);
+        check("ссылка с ключом после #", w.testState.shared.url.endsWith(`#key=${key.match(/.{4}/g).join("-")}`), true);
+
+        const expected = run(`({meals: storedMeals(), foods, person: personToStore(), recents})`);
+        const fresh = await loadApp();
+        Object.assign(fresh.testState.server, {backup: server.backup, backups: server.backups});
+        const question = () => fresh.document.getElementById("question").textContent;
+        await fresh.eval(`restoreBackup`)(`https://example.com/app/#key=${key.match(/.{4}/g).join("-")}`);
+        check("по ссылке — вопрос о замене", question(), fresh.eval(`S.restoreQuestion`));
+        fresh.document.getElementById("modal-yes").click();
+        check("в чистом профиле всё совпало", fresh.eval(`({meals: storedMeals(), foods, person: personToStore(), recents})`),
+            expected);
+        check("и сумма дня", fresh.eval(`sumItems(meals.flatMap((m) => m.items)).calories`),
+            run(`sumItems(meals.flatMap((m) => m.items)).calories`));
+        await fresh.eval(`restoreBackup`)(`zzzz${key.slice(4)}`);
+        check("чужой ключ — не найдена", question(), fresh.eval(`S.backupNotFound`));
+        await fresh.eval(`restoreBackup`)(key.slice(0, 31) + (key[31] === "a" ? "b" : "a"));
+        check("испорченный пароль — неверный ключ", question(), fresh.eval(`S.backupWrongKey`));
+        await fresh.eval(`restoreBackup`)("abc");
+        check("не ключ — неверный ключ", question(), fresh.eval(`S.backupWrongKey`));
+        fresh.close();
+    });
+
+    await group("Сохранение приёма", {}, async (w, run) => {
+        run(`openMeal(newMeal(), true); mealText.value = "гречка 150 г, кофе"; applyParse(); saveMeal()`);
+        check("приём в списке", run(`meals.length`), 1);
+        const stored = JSON.parse(w.testState.data.get("meals"));
+        check("приём в хранилище", stored[0].items.map((i) => i.grams), [150, 200]);
+        check("недавнее", run(`recents.map((r) => r.foodId)`), [3216, 1002]);
+    });
+
+    await group("Компактная история", {}, async (w, run) => {
+        run(`openMeal(newMeal(), true); mealText.value = "гречка 200 г, 2 яйца, молоко 3,2% 250 г"; applyParse(); saveMeal()`);
+        const full = run(`sumItems(parseMeal("гречка 200 г, 2 яйца, молоко 3,2% 250 г"))`);
+        check("в хранилище — id и вес", JSON.parse(w.testState.data.get("meals"))[0].items,
+            [{foodId: 3216, grams: 200}, {foodId: 1001, grams: 110}, {foodId: 1003, grams: 250}]);
+        check("позиции в разы меньше полных копий",
+            run(`JSON.stringify(meals[0].items).length / JSON.stringify(storedMeals()[0].items).length`) > 10, true);
+        const next = await loadApp({storage: storageOf(w)});
+        check("после перезапуска суммы те же", next.eval(`sumItems(meals[0].items)`), full);
+        next.close();
+
+        run(`openMeal(newMeal(), true); openDishPage({food: findFood(3216), action: {type: "edit"}});
+            dishInputs.calories.value = "200"; dishSave.onclick()`);
+        check("правка блюда меняет прошлые дни", Math.round(run(`sumItems(meals[0].items).calories`)),
+            Math.round(full.calories + 2 * (200 - 110)));
+        check("экспорт — тоже id и вес", run(`storedMeals()[0].items[0]`), {foodId: 3216, grams: 200});
+    });
+
+    await group("Импорт и экспорт", {}, (w, run) => {
+        run(`openMeal(newMeal(), true); mealText.value = "яблоко"; applyParse(); saveMeal()`);
+        const data = run(`({app: APP_NAME, meals, foods, person: personToStore(), ...logs, tags, favorites, recents})`);
+        check("свой экспорт проходит проверку", run(`validImport`)(data), true);
+        check("чужой файл не проходит", run(`validImport`)({app: "other"}), false);
+        run(`resetData`)();
+        check("после сброса пусто", run(`meals.length`), 0);
+        run(`importData`)(JSON.parse(JSON.stringify(data)));
+        check("импорт вернул приём", run(`meals.length`), 1);
+    });
+
+    await group("Статистика", {}, (w, run) => {
+        run(`openMeal(newMeal(), true); mealText.value = "гречка 200 г"; applyParse(); saveMeal()`);
+        run(`renderPage("stats")`);
+        check("графики построены", w.document.querySelector("#stats-page").textContent.length > 0, true);
+    });
+
+    await group("Настройки", {}, async (w, run) => {
+        run(`renderPage("settings")`);
+        await until(() => w.document.getElementById("storage-status").textContent);
+        check("без navigator.storage — предупреждение", w.document.getElementById("storage-status").textContent,
+            run(`S.storageUnprotected`));
+    });
+
+    await group("Английский язык", {lang: "en"}, async (w, run) => {
+        check("язык интерфейса", run(`lang`), "en");
+        check("разбор", brief(run(`parseMeal("2 bananas")`)), [{foodId: 564, name: "Banana", grams: 240}]);
+        check("порция — sizes.medium, если нет middle", run(`findFood(7488).servingGrams`), 200);
+        check("cup — 240 мл и на английском", brief(run(`parseMeal("1 cup coffee")`))[0].grams, 240);
+        check("облако на английском", (await run(`fetchCloudFood("milk")`)).allergens, ["cowsMilk"]);
+        check("адрес английской функции", w.testState.server.urls,
+            ["https://functions.yandexcloud.net/d4eb0frst5l638a2vqov"]);
+    });
+};
+
+tests().then(() => {
+    document.getElementById("summary").textContent =
+        failed ? `Не прошло: ${failed} из ${passed + failed}` : `Все тесты прошли: ${passed}`;
+    document.getElementById("summary").className = failed ? "fail" : "pass";
+});
+</script>
+</body>
+</html>

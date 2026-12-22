@@ -1,9 +1,7 @@
 const APP_PREFIX = "yamnyam";
-const CODE_VERSION = "2026-12-21.1"; // matches version in manifest.webmanifest
-const REFS_VERSION = "11"; // bumped only when foods.js changes
+const CODE_VERSION = "2026-12-22.16"; // matches version in manifest.webmanifest
 
 const STATIC_CACHE = `${APP_PREFIX}-${CODE_VERSION}`;
-const REFS_CACHE = `${APP_PREFIX}-${REFS_VERSION}`;
 
 const STATIC_URLS = [
   "./",
@@ -21,22 +19,17 @@ const STATIC_URLS = [
   "icons/icon-512-maskable.png",
 ];
 
-const REFS_URL = "foods.js";
-
 const scoped = (path) => new URL(path, self.registration.scope).href;
 
 // Bypasses the HTTP cache, so a new version never caches stale files
 const freshRequest = (path) => new Request(scoped(path), { cache: "reload" });
 
-// Install: cache static assets and the food database
+// Install: cache static assets
 self.addEventListener("install", (e) => {
   e.waitUntil(
     (async () => {
       const statics = await caches.open(STATIC_CACHE);
       await statics.addAll(STATIC_URLS.map(freshRequest));
-      const refs = await caches.open(REFS_CACHE);
-      if (!(await refs.match(scoped(REFS_URL))))
-        await refs.add(freshRequest(REFS_URL));
       self.skipWaiting();
     })(),
   );
@@ -49,12 +42,7 @@ self.addEventListener("activate", (e) => {
       const keys = await caches.keys();
       await Promise.all(
         keys
-          .filter(
-            (key) =>
-              key.startsWith(APP_PREFIX) &&
-              key !== STATIC_CACHE &&
-              key !== REFS_CACHE,
-          )
+          .filter((key) => key.startsWith(APP_PREFIX) && key !== STATIC_CACHE)
           .map((key) => caches.delete(key)),
       );
       await self.clients.claim();
@@ -101,10 +89,10 @@ self.addEventListener("fetch", (e) => {
 
   const url = new URL(e.request.url);
   if (url.origin !== location.origin) return;
+  // The test page checks the current files: it and what it loads come from the network
+  if (url.pathname.endsWith("/tests.html") || e.request.referrer.endsWith("/tests.html")) return;
 
   if (e.request.mode === "navigate")
     return e.respondWith(networkFirst(e.request));
-  if (url.pathname.endsWith(`/${REFS_URL}`))
-    return e.respondWith(cacheFirst(REFS_CACHE, e.request));
   e.respondWith(cacheFirst(STATIC_CACHE, e.request));
 });

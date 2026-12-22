@@ -86,6 +86,7 @@
                 </div>
                 <input id="photo-input" type="file" accept="image/*" capture="environment" hidden>
             </div>
+            <button id="meal-same" class="small help hidden"></button>
             <div id="meal-photo" class="photo hidden"></div>
 
             <div class="col gap-10">
@@ -115,6 +116,7 @@
                           data-i18n-placeholder="notePlaceholder"></textarea>
             </details>
 
+            <button id="meal-repeat" class="hidden" data-i18n="repeat"></button>
             <button id="meal-delete" class="red hidden" data-i18n="delete"></button>
         </div>
     </div>
@@ -146,6 +148,7 @@
 
             <input id="dish-name" class="input" maxlength="80" autocomplete="off"
                    data-i18n-placeholder="dishName" data-i18n-aria-label="dishName">
+            <button id="dish-suggestion" class="col small help hidden"></button>
 
             <div class="segment" id="dish-basis" style="--n:2;--i:0">
                 <button data-basis="100" class="active" data-i18n="per100g"></button>
@@ -268,7 +271,6 @@
                 <div id="dish-vitamins" class="grid-3"></div>
                 <div class="caption" data-i18n="minerals"></div>
                 <div id="dish-minerals" class="grid-3"></div>
-                <div id="dish-micro-source" class="small help"></div>
                 <div class="caption" data-i18n="allergens"></div>
                 <div id="dish-allergens" class="chips"></div>
                 <br>
@@ -414,6 +416,10 @@
 <section id="person-page" class="width-500 safe hidden">
 
     <form id="profile" class="pad-20 col gap-30" novalidate autocomplete="off" onsubmit="return false">
+        <div class="start-only col gap-10">
+            <h3 data-i18n="startTitle"></h3>
+            <p class="help small" data-i18n="startText"></p>
+        </div>
         <div class="row gap-15">
             <div class="field grow">
                 <label class="label" for="birthdate" data-i18n="birthdate"></label>
@@ -423,9 +429,9 @@
             </div>
             <div class="field grow">
                 <label class="label" data-i18n="sex"></label>
-                <div class="segment" id="sex" style="--n:2;--i:0">
-                    <button type="button" data-sex="female" class="active" data-i18n="female"></button>
-                    <button type="button" data-sex="male" data-i18n="male"></button>
+                <div class="segment" id="sex" style="--n:2;--i:1">
+                    <button type="button" data-sex="female" data-i18n="female"></button>
+                    <button type="button" data-sex="male" class="active" data-i18n="male"></button>
                 </div>
             </div>
         </div>
@@ -457,7 +463,7 @@
         </div>
 
         <span class="help small" data-i18n="GOALS"></span>
-        <div class="row gap-15">
+        <div class="row gap-15 start-hidden">
             <div class="field grow">
                 <label class="label" for="target-sleep" data-i18n="sleep"></label>
                 <div class="unit-field">
@@ -474,7 +480,7 @@
         </div>
 
         <div class="row gap-15">
-            <div class="field grow">
+            <div class="field grow start-hidden">
                 <label class="label" for="target-water" data-i18n="water"></label>
                 <div class="unit-field">
                     <input class="input mono" id="target-water" type="text" inputmode="decimal" maxlength="4">
@@ -490,9 +496,9 @@
             </div>
         </div>
 
-        <span class="help small" data-i18n="NORMS"></span>
+        <span class="help small start-hidden" data-i18n="NORMS"></span>
 
-        <div class="grid-4">
+        <div class="grid-4 start-hidden">
             <label class="field">
                 <span class="label" data-i18n="calories"></span>
                 <input id="goal-calories" class="input mono" inputmode="numeric">
@@ -510,7 +516,7 @@
                 <input id="goal-carbs" class="input mono" inputmode="decimal">
             </label>
         </div>
-        <div class="grid-4">
+        <div class="grid-4 start-hidden">
             <label class="field">
                 <span class="label" data-i18n="fiber"></span>
                 <input id="goal-fiber" class="input mono" inputmode="decimal">
@@ -531,6 +537,11 @@
 
         <span class="help small" data-i18n="ALLERGIES"></span>
         <div id="person-allergens" class="chips"></div>
+        <button type="button" id="start-done" class="fab-round start-only" data-i18n-aria-label="save">
+            <svg>
+                <use href="sprite.svg#save"></use>
+            </svg>
+        </button>
     </form>
 </section>
 
@@ -572,6 +583,34 @@
         <span data-i18n="importData"></span>
     </button>
     <input id="import-input" type="file" accept="application/json,.json" hidden>
+
+    <button id="backup">
+        <svg class="icon">
+            <use href="sprite.svg#cloud-up"></use>
+        </svg>
+        <span data-i18n="backup"></span>
+    </button>
+    <div id="backup-box" class="pad-20 col gap-10 hidden">
+        <p id="backup-status" class="small"></p>
+        <p id="backup-key" class="mono"></p>
+        <div class="row gap-10">
+            <button id="backup-copy" class="tap" data-i18n="copy"></button>
+            <button id="backup-share" class="tap" data-i18n="shareLink"></button>
+        </div>
+        <p class="small help" data-i18n="backupNote"></p>
+    </div>
+
+    <button id="restore">
+        <svg class="icon">
+            <use href="sprite.svg#cloud-down"></use>
+        </svg>
+        <span data-i18n="restore"></span>
+    </button>
+    <div id="restore-box" class="pad-20 row gap-10 hidden">
+        <input id="restore-key" class="input mono" autocomplete="off" autocapitalize="off" spellcheck="false"
+               data-i18n-placeholder="backupKey" data-i18n-aria-label="backupKey">
+        <button id="restore-apply" class="accent pad-10" data-i18n="restoreApply"></button>
+    </div>
     <br>
 
     <button id="reset">
@@ -580,6 +619,7 @@
         </svg>
         <span data-i18n="reset"></span>
     </button>
+    <p id="storage-status" class="small help pad-20"></p>
 </section>
 
 <!-- ==========================================================================
@@ -616,6 +656,8 @@
             <use href="sprite.svg#tip"></use>
         </svg>
     </h3>
+    <div id="portion-info" class="small help center"></div>
+    <div id="portion-allergens" class="small red center"></div>
 
     <div class="big-field">
         <input id="portion-grams" class="mono" inputmode="numeric" autocomplete="off" data-i18n-aria-label="grams">
@@ -774,7 +816,6 @@
 <div id="chart-tip" role="tooltip" hidden></div>
 
 <script>window.PHOTO_API_URL = '';</script>
-<script src="foods.js"></script>
 <script src="data.js"></script>
 <script src="script.js"></script>
 

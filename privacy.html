@@ -194,13 +194,13 @@
 
     <article id="eng">
         <h1>Privacy Policy</h1>
-        <div class="updated">Food Diary · 2026-12-13</div>
+        <div class="updated">Food Diary · 2026-12-22</div>
         <p>This Privacy Policy explains how the Food Diary application handles user data.</p>
         <h2>1. Information Stored on Your Device</h2>
         <p>Food Diary does not require registration or a user account.</p>
         <p>Everything you enter is stored locally on your device in the browser storage: meals and their time, foods and portions, calories and nutrients, your own products and recipes, tags and notes, water, sleep, steps and weight, and your profile (sex, birth date, height, weight, activity, goal).</p>
         <p>Meal photos are stored locally in the browser database (IndexedDB) on your device.</p>
-        <p>The diary works offline: an internet connection is only used for the food lookup and photo storage described below. The developer has no access to the data stored in the application.</p>
+        <p>The diary works offline: an internet connection is only used for the food lookup, photo storage and the server copy described below. The developer has no access to the data stored in the application.</p>
         <h2>2. Photos and Optional Cloud Storage</h2>
         <p>If the application is configured with a photo service, photos you attach are additionally uploaded to Yandex Object Storage so they can be restored on this device. Only the image file is uploaded, under a numeric identifier; your diary records are not sent.</p>
         <p>Deleting a meal with a photo also deletes the photo from the device and from the storage.</p>
@@ -211,21 +211,22 @@
         <p>Voice input uses the speech recognition built into your browser. Depending on the browser, recognition may be performed by the browser vendor's service under its own privacy policy.</p>
         <h2>4. Health-Related Information</h2>
         <p>Your records may contain information about your nutrition and health. The application is not a medical device; calorie and nutrient goals are estimates and do not replace advice from a doctor or dietitian.</p>
-        <h2>5. Export, Import and Deletion</h2>
+        <h2>5. Export, Import, Server Copy and Deletion</h2>
         <p>You can export your data to a JSON file, import it back or delete all data in Settings. Exported files do not contain photos. Removing the application or clearing browser data deletes all locally stored information.</p>
+        <p>You can also save a copy of your data to the server and restore it with a key. The copy is encrypted in your browser with the key before it is sent; the part of the key that decrypts it never leaves your device, so neither the developer nor the storage provider can read the copy. The copy is stored in Yandex Object Storage and deleted after 7 days. It does not contain photos. Anyone who has the key can read the copy during these 7 days, so do not share the key with others. A lost key cannot be recovered.</p>
         <h2>6. Contact</h2>
         <p>If you have questions about this policy, use the "Contact us" link in the application.</p>
     </article>
 
     <article id="rus" class="hidden">
         <h1>Политика конфиденциальности</h1>
-        <div class="updated">Дневник питания · 2026-12-13</div>
+        <div class="updated">Дневник питания · 2026-12-22</div>
         <p>Эта политика описывает, как приложение «Дневник питания» обращается с данными пользователя.</p>
         <h2>1. Данные на вашем устройстве</h2>
         <p>Приложение не требует регистрации и учетной записи.</p>
         <p>Все, что вы вводите, хранится локально на вашем устройстве в хранилище браузера: приемы пищи и их время, продукты и порции, калории и нутриенты, ваши продукты и рецепты, теги и заметки, вода, сон, шаги и вес, а также профиль (пол, дата рождения, рост, вес, активность, цель).</p>
         <p>Фотографии приемов пищи хранятся локально в базе данных браузера (IndexedDB) на устройстве.</p>
-        <p>Дневник работает офлайн: интернет используется только для поиска продуктов и хранения фото, описанных ниже. У разработчика нет доступа к данным в приложении.</p>
+        <p>Дневник работает офлайн: интернет используется только для поиска продуктов, хранения фото и копии на сервере, описанных ниже. У разработчика нет доступа к данным в приложении.</p>
         <h2>2. Фото и необязательное облачное хранилище</h2>
         <p>Если в приложении настроен сервис фото, прикрепленные фотографии дополнительно загружаются в Yandex Object Storage, чтобы их можно было восстановить на этом устройстве. Загружается только файл изображения под числовым идентификатором; записи дневника не передаются.</p>
         <p>При удалении приема пищи с фото фото удаляется и с устройства, и из хранилища.</p>
@@ -236,8 +237,9 @@
         <p>Голосовой ввод использует распознавание речи, встроенное в браузер. В зависимости от браузера распознавание может выполняться сервисом производителя браузера по его собственной политике.</p>
         <h2>4. Сведения о здоровье</h2>
         <p>Записи могут содержать сведения о вашем питании и здоровье. Приложение не является медицинским изделием; нормы калорий и нутриентов — это оценки, они не заменяют консультацию врача или диетолога.</p>
-        <h2>5. Экспорт, импорт и удаление</h2>
+        <h2>5. Экспорт, импорт, копия на сервере и удаление</h2>
         <p>В настройках можно экспортировать данные в JSON-файл, импортировать их обратно или удалить все данные. Файл экспорта не содержит фотографий. Удаление приложения или очистка данных браузера удаляет всю локальную информацию.</p>
+        <p>Также можно сохранить копию данных на сервере и восстановить ее по ключу. Копия шифруется ключом в браузере до отправки; часть ключа, которая ее расшифровывает, не покидает устройство, поэтому ни разработчик, ни хранилище прочитать копию не могут. Копия хранится в Yandex Object Storage и удаляется через 7 дней. Фотографии в нее не входят. Тот, у кого есть ключ, может прочитать копию в течение этих 7 дней, поэтому не передавайте ключ другим. Потерянный ключ восстановить нельзя.</p>
         <h2>6. Контакты</h2>
         <p>Если у вас есть вопросы о политике, воспользуйтесь ссылкой «Написать нам» в приложении.</p>
     </article>

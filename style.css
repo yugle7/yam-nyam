@@ -192,6 +192,13 @@ textarea {
     display: none !important;
 }
 
+/* The start screen: the profile until it is saved for the first time */
+body:not(.start) .start-only,
+body.start .start-hidden,
+body.start #nav-bar {
+    display: none !important;
+}
+
 body:not(.photos) .needs-photos {
     display: none !important;
 }
@@ -524,6 +531,11 @@ h3 {
 .label {
     font-size: 13px;
     color: var(--help);
+}
+
+/* The catalog estimated the value rather than measured it */
+.label.estimated::before {
+    content: "≈ ";
 }
 
 .input {
@@ -984,6 +996,18 @@ nav > div > button {
     width: calc(100% - 48px);
 }
 
+/* A similar food under the name of a new one */
+#dish-suggestion {
+    align-items: flex-start;
+    margin-top: -8px;
+    line-height: 1.5;
+    text-align: left;
+}
+
+#dish-suggestion * {
+    color: inherit;
+}
+
 #meal-page header .tap {
     font-size: 16px;
     min-height: 44px;
@@ -1070,10 +1094,17 @@ nav > div > button {
     padding: 6px 0;
 }
 
+#meal-repeat,
 #meal-delete,
 #dish-archive {
     line-height: 1.3;
     padding: 20px;
+}
+
+/* The last such meal, offered on a new empty one */
+#meal-same {
+    line-height: 1.5;
+    text-align: left;
 }
 
 /* ==========================================================================

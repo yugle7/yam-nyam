@@ -189,13 +189,14 @@ const STORAGE_KEYS = [
 // 2. EXTERNAL DATA
 // ==========================================================================
 
-const REFS = window.REFS;
 const translations = window.TRANSLATIONS;
 const PHOTO_API_URL = window.PHOTO_API_URL;
 const CLOUD_FOOD_API_URL = {
     ru: "https://functions.yandexcloud.net/d4enp13s8b7ud4jp9hgu",
     en: "https://functions.yandexcloud.net/d4eb0frst5l638a2vqov"
 };
+// The copy on the server: POST {id, data} saves it for 7 days, GET ?id= gives {data} or 404
+const BACKUP_API_URL = "https://functions.yandexcloud.net/<id>";
 
 // ==========================================================================
 // 3. STATE
@@ -207,6 +208,8 @@ let lang = "en";
 let person;
 let meals = [];
 let foods = [];
+// Cloud foods found in this session: they enter foods once used (keepFoods)
+let cloudFoods = [];
 let tags = [];
 
 let favorites = [];
@@ -483,61 +486,69 @@ const computeFromIngredients = (ingredients, yieldGrams) => {
 // 6. PRODUCTS AND SEARCH
 // ==========================================================================
 
-const findFood = (id) => foods.find((f) => f.id === id) || REFS.find((f) => f.id === id);
+// A cloud food comes first: it is chosen again instead of a deleted food with its id
+const findFood = (id) => cloudFoods.find((f) => f.id === id) || foods.find((f) => f.id === id);
 
-// foods.js or cloud record → Food. Missing values count as 0.
+// Where a catalog record keeps each value of a food; the first path with a value wins
+const CATALOG_PATHS = {
+    calories: ["nutrients.energy"],
+    protein: ["nutrients.protein"],
+    fat: ["nutrients.fat"],
+    carbs: ["nutrients.carbohydrate"],
+    fiber: ["nutrients.fiber"],
+    sugar: ["nutrients.sugar"],
+    salt: ["minerals.na"], // sodium mg → salt g: / 400
+    satFat: ["fatty_acids.saturated"],
+    freeSugar: ["nutrients.free_sugar"],
+    transFat: ["nutrients.fat_trans"],
+    water: ["nutrients.water"],
+    alcohol: ["nutrients.alcohol"],
+    lactose: ["nutrients.lactose", "sugars.lactose"],
+    starch: ["nutrients.starch"],
+    cholesterol: ["nutrients.cholesterol"],
+    caffeine: ["nutrients.caffeine"],
+    vitaminA: ["vitamins.a"],
+    vitaminC: ["vitamins.c"],
+    vitaminD: ["vitamins.d"],
+    vitaminE: ["vitamins.e"],
+    vitaminK: ["vitamins.k"],
+    vitaminB1: ["vitamins.b1"],
+    vitaminB2: ["vitamins.b2"],
+    vitaminB3: ["vitamins.b3"],
+    vitaminB5: ["vitamins.b5"],
+    vitaminB6: ["vitamins.b6"],
+    folate: ["vitamins.b9"],
+    vitaminB12: ["vitamins.b12"],
+    // The catalog keeps omega acids in vitamins or in fatty_acids
+    omega3: ["vitamins.omega-3", "fatty_acids.omega-3"],
+    omega6: ["vitamins.omega-6", "fatty_acids.omega-6"],
+    omega9: ["vitamins.omega-9", "fatty_acids.omega-9"],
+    calcium: ["minerals.ca"],
+    iron: ["minerals.fe"],
+    potassium: ["minerals.k"],
+    magnesium: ["minerals.mg"],
+    zinc: ["minerals.zn"],
+    phosphorus: ["minerals.p"],
+    copper: ["minerals.cu"],
+    manganese: ["minerals.mn"],
+    selenium: ["minerals.se"],
+    iodine: ["minerals.i"],
+    servingGrams: ["sizes.middle", "sizes.medium", "sizes.plate"],
+    pieceGrams: ["sizes.piece"],
+    tspGrams: ["sizes.tsp"],
+    tbspGrams: ["sizes.tbsp"],
+    cupGrams: ["sizes.cup"], // 240 ml
+};
+
+// Catalog record (starter set or cloud) → Food. Missing values count as 0.
 const refFood = (r) => {
-    const n = r.nutrients;
-    const v = r.vitamins || {};
-    const m = r.minerals || {};
-    const fa = r.fatty_acids || {};
+    const get = (path) => path.split(".").reduce((o, k) => o?.[k], r);
+    const paths = Object.fromEntries(Object.entries(CATALOG_PATHS).map(([k, list]) => [k, list.find(get)]));
+    const value = (k) => (paths[k] ? get(paths[k]) : 0);
+    const values = (keys) => Object.fromEntries(keys.map((k) => [k, value(k)]));
     const name = capitalize(r.name);
-    const nutrition = {
-        calories: n.energy || 0,
-        protein: n.protein || 0,
-        fat: n.fat || 0,
-        carbs: n.carbohydrate || 0,
-        fiber: n.fiber || 0,
-        sugar: n.sugar || 0,
-        freeSugar: n.free_sugar || 0,
-        salt: (m.na || 0) / 400, // sodium mg → salt g
-        satFat: fa.saturated || 0,
-        transFat: n.fat_trans || 0,
-        water: n.water || 0,
-        alcohol: n.alcohol || 0,
-        lactose: n.lactose || r.sugars?.lactose || 0,
-        starch: n.starch || 0,
-        cholesterol: n.cholesterol || 0,
-        caffeine: n.caffeine || 0,
-    };
-    const micro = {
-        vitaminA: v.a || 0,
-        vitaminC: v.c || 0,
-        vitaminD: v.d || 0,
-        vitaminE: v.e || 0,
-        vitaminK: v.k || 0,
-        vitaminB1: v.b1 || 0,
-        vitaminB2: v.b2 || 0,
-        vitaminB3: v.b3 || 0,
-        vitaminB5: v.b5 || 0,
-        vitaminB6: v.b6 || 0,
-        folate: v.b9 || 0,
-        vitaminB12: v.b12 || 0,
-        // The catalog keeps omega acids in vitamins or in fatty_acids
-        omega3: v["omega-3"] || fa["omega-3"] || 0,
-        omega6: v["omega-6"] || fa["omega-6"] || 0,
-        omega9: v["omega-9"] || fa["omega-9"] || 0,
-        calcium: m.ca || 0,
-        iron: m.fe || 0,
-        potassium: m.k || 0,
-        magnesium: m.mg || 0,
-        zinc: m.zn || 0,
-        phosphorus: m.p || 0,
-        copper: m.cu || 0,
-        manganese: m.mn || 0,
-        selenium: m.se || 0,
-        iodine: m.i || 0,
-    };
+    const nutrition = {...values(NUTRIENT_KEYS), salt: value("salt") / 400};
+    const micro = values(MICRO_KEYS);
     return {
         id: r.id,
         kind: r.kind || "product",
@@ -548,12 +559,23 @@ const refFood = (r) => {
         micro,
         ingredients: [],
         yieldGrams: null,
-        servingGrams: r.sizes?.middle || DEFAULT_SERVING,
-        pieceGrams: r.sizes?.piece || null,
+        servingGrams: value("servingGrams") || DEFAULT_SERVING,
+        pieceGrams: value("pieceGrams") || null,
+        tspGrams: value("tspGrams") || null,
+        tbspGrams: value("tbspGrams") || null,
+        cupGrams: value("cupGrams") || null,
+        // Grams in a millilitre: the cup first, the catalog's spoons are uneven (milk: 1.2 by a spoon)
+        density: value("cupGrams") / 240 || value("tbspGrams") / 15 || value("tspGrams") / 5 || 1,
         healthScore: computeHealth(nutrition, micro),
         tags: [],
+        // Keys of S.allergenNames, S.cookNames, S.equipmentNames and S.brandNames
         allergens: r.allergens || [],
-        custom: false,
+        cooks: r.cooks || [],
+        // The catalog sends one equipment key as a string
+        equipment: [].concat(r.equipment || []),
+        brand: r.brand || "",
+        // Values the catalog estimated rather than measured: «≈» in the food form
+        estimated: Object.keys(paths).filter((k) => (r.estimated || []).includes(paths[k])),
         archived: false,
     };
 };
@@ -603,9 +625,8 @@ const levenshtein = (a, b) => {
 const similarity = (a, b) =>
     a === b ? 1 : 1 - levenshtein(a, b) / Math.max(a.length, b.length, 1);
 
-const phraseSimilarity = (a, b) => {
-    if (a === b) return 1;
-
+// Share of the words of both phrases that match, in any order; a similar word counts in part
+const wordShare = (a, b) => {
     const aWords = a.split(" ");
     const bWords = b.split(" ");
     const pairs = [];
@@ -627,9 +648,10 @@ const phraseSimilarity = (a, b) => {
         usedB.add(j);
     }
 
-    const words = (2 * total) / (aWords.length + bWords.length);
-    return 0.9 * words + 0.1 * similarity(a, b);
+    return (2 * total) / (aWords.length + bWords.length);
 };
+
+const phraseSimilarity = (a, b) => (a === b ? 1 : 0.9 * wordShare(a, b) + 0.1 * similarity(a, b));
 
 const keysCache = new WeakMap();
 
@@ -657,14 +679,15 @@ const updateFoodsCounter = () => {
     );
 };
 
-const getActiveFoods = () => [...foods.filter((f) => !f.archived), ...REFS];
+const userFoods = () => foods.filter((f) => !f.archived);
+const getActiveFoods = () => [...userFoods(), ...cloudFoods];
 
-// Candidate comparison: confidence, custom food, favorites, frequency, shorter name
+// Candidate comparison: confidence, food of the user before a cloud one, favorites, frequency, shorter name
 const compareFoodMatches = (a, b) => {
     updateFoodsCounter();
     return (
         b.confidence - a.confidence ||
-        b.food.custom - a.food.custom ||
+        cloudFoods.includes(a.food) - cloudFoods.includes(b.food) ||
         favorites.includes(b.food.id) - favorites.includes(a.food.id) ||
         (foodsCounter.get(b.food.id) || 0) - (foodsCounter.get(a.food.id) || 0) ||
         a.food[lang].length - b.food[lang].length
@@ -685,21 +708,28 @@ const matchFood = (text, activeFoods) => rankFoods(text, activeFoods)[0];
 // A match taken as the food itself. Below it, the food may be another one with almost the same
 // words ("гречневая каша на молоке" → "рисовая каша на молоке", 0.81), so the cloud is asked
 const CONFIDENT_MATCH = 0.9;
+// The edge of the foods of the user over the cloud: one is taken from 0.85, and a cloud answer must be
+// surer than the best of them by more than this
+const USER_EDGE = 0.05;
+
+const isConfident = (match) =>
+    !!match && match.confidence >= CONFIDENT_MATCH - (cloudFoods.includes(match.food) ? 0 : USER_EDGE);
 
 // The cloud answers even a word being typed ("хинк" → asafoetida, also called "хинг"), so its
-// food must match the query, begin with it ("солянка" → "солянка городская") or begin with its
-// first word and have all the others ("вино 16%" → "вино десертное 16%", but not "apple" → "fanta apple")
+// food must begin with the query ("солянка" → "солянка городская"), begin with its first word and have
+// all the others ("вино 16%" → "вино десертное 16%") or share 0.8 of the words in any order
+// ("вино белое" → "сухое белое вино"); not "apple" → "fanta apple" or "хлеб" → "банановый хлеб"
 const resemblesQuery = (r, query) => {
     const q = normalizePhrase(query).split(" ");
     return [r.name, ...(r.names || [])].some((n) => {
         const words = normalizePhrase(n).split(" ");
         return n.startsWith(query) || (words[0] === q[0] && q.every((w) => words.includes(w))) ||
-            phraseSimilarity(words.join(" "), q.join(" ")) >= 0.8;
+            wordShare(words.join(" "), q.join(" ")) >= 0.8;
     });
 };
 
-// The cloud function finds one food by name: a record in the foods.js format with the confidence
-// of the match; null when nothing is found
+// The cloud function finds one food by name: a catalog record with the confidence of the match;
+// null when nothing is found
 const fetchCloudFood = async (name) => {
     const query = clean(name).toLowerCase();
     try {
@@ -707,6 +737,8 @@ const fetchCloudFood = async (name) => {
         const r = res.ok ? await res.json() : null;
         // A weak match is another food: "apple" → Fanta Apple
         if (!r || r.confidence < 0.8 || !resemblesQuery(r, query)) return null;
+        // A food of the user almost as good as the answer wins
+        if (r.confidence <= (matchFood(query, userFoods())?.confidence || 0) + USER_EDGE) return null;
         // The query is a synonym, so it finds the food locally from now on
         return refFood({...r, names: [...(r.names || []), query]});
     } catch {
@@ -714,13 +746,39 @@ const fetchCloudFood = async (name) => {
     }
 };
 
-// Adds a cloud food unless a local one has the same name; true when added
+// Adds a cloud food to the search unless the user has it (same id or name); true when added
 const mergeCloudFood = (food) => {
-    if (matchFood(food[lang])?.confidence >= CONFIDENT_MATCH) return false;
-    food.id = nextFoodId();
-    foods.push(food);
-    saveFoods();
+    if (foods.some((f) => f.id === food.id && !f.archived) || isConfident(matchFood(food[lang]))) return false;
+    cloudFoods.push(food);
     return true;
+};
+
+// Puts the food into foods in place of the one with its id: an edited or a deleted food
+const putFood = (food) => {
+    cloudFoods = cloudFoods.filter((f) => f.id !== food.id);
+    const i = foods.findIndex((f) => f.id === food.id);
+    if (i < 0) foods.push(food);
+    else foods[i] = food;
+};
+
+// A cloud food is kept once used in a saved meal, a favorite or a recipe: they refer to it by id
+const keepFoods = (ids) => {
+    const used = cloudFoods.filter((f) => ids.includes(f.id));
+    used.forEach(putFood);
+    if (used.length) saveFoods();
+};
+
+// Starter foods come with the app; without network they are fetched again on the next launch
+const loadStarterFoods = async () => {
+    if (read("starterFoods", false)) return;
+    try {
+        const text = await (await fetch(`foods/${lang}.jsonl`)).text();
+        text.split("\n").filter(Boolean).map((line) => refFood(JSON.parse(line)))
+            .forEach((f) => foods.some((x) => x.id === f.id) || foods.push(f));
+        if (saveFoods()) write("starterFoods", true);
+    } catch {
+        // Offline
+    }
 };
 
 // ==========================================================================
@@ -749,18 +807,20 @@ const unitOf = (word) => {
 // Units that can be written without a number: "a glass of milk"
 const COUNTABLE_UNITS = ["pc", "tsp", "tbsp", "cup", "serving"];
 
+// Spoons and a cup weigh what the food says, else their millilitres (cup: 240 ml) × density
 const toGrams = (count, unit, food) => {
     const serving = food?.servingGrams || DEFAULT_SERVING;
+    const density = food?.density || 1;
     const k =
         {
             g: 1,
             kg: 1000,
-            ml: 1,
-            l: 1000,
+            ml: density,
+            l: 1000 * density,
             pc: food?.pieceGrams || serving,
-            tsp: 5,
-            tbsp: 15,
-            cup: 200,
+            tsp: food?.tspGrams || 5 * density,
+            tbsp: food?.tbspGrams || 15 * density,
+            cup: food?.cupGrams || 240 * density,
             serving,
         }[unit] || serving;
     return Math.max(1, Math.round(count * k));
@@ -773,7 +833,7 @@ const splitFragments = (text) =>
         .filter(Boolean)
         // «гречневая каша с молоком» stays whole when it is a known food
         .flatMap((part) =>
-            matchFood(clean(parseQuantity(part).name))?.confidence >= CONFIDENT_MATCH
+            isConfident(matchFood(clean(parseQuantity(part).name)))
                 ? [part]
                 : part.split(/\s+(?:и|с|со|and|with)\s+|\s*\+\s*/i),
         )
@@ -816,9 +876,22 @@ const parseQuantity = (fragment) => {
 // Unresolved items have no food
 const itemAllergens = (item) => findFood(item.foodId)?.allergens || [];
 
+// The allergens of a food marked in the profile: its name is red, the portion sheet lists them
+const userAllergens = (food) => (food?.allergens || []).filter((a) => person.allergens.includes(a));
+
+// Name with the brand: «Латте - KFC»; a brand missing from the dictionary is not shown
+const foodName = (food) => food[lang] + (S.brandNames[food.brand] ? ` - ${S.brandNames[food.brand]}` : "");
+
+// Cooking methods and equipment for choosing a food: «жареное, сковорода»; unknown keys are skipped.
+// The names come from data.js, so they are not cleaned (clean() drops commas)
+const foodDetails = (food) =>
+    [...food.cooks.map((k) => S.cookNames[k]), ...food.equipment.map((k) => S.equipmentNames[k])]
+        .filter(Boolean)
+        .join(", ");
+
 const makeItem = (food, grams) => ({
     foodId: food.id,
-    name: food[lang],
+    name: foodName(food),
     grams,
     nutrition: {...food.nutrition},
     micro: {...food.micro},
@@ -832,7 +905,7 @@ const parseMeal = (text) =>
         const query = clean(name);
         const match = matchFood(query);
         // A weak match waits for the cloud, which may know the food (loadCloudItems)
-        const food = match && (match.confidence >= CONFIDENT_MATCH || cloudMisses.has(query)) ? match.food : null;
+        const food = match && (isConfident(match) || cloudMisses.has(query)) ? match.food : null;
         const grams = toGrams(count, unit, food);
         const item = food
             ? makeItem(food, grams)
@@ -933,12 +1006,15 @@ const editTagsButton = $("edit-tags");
 const noteBlock = $("note-block");
 const mealNote = $("meal-note");
 const mealDelete = $("meal-delete");
+const mealRepeat = $("meal-repeat");
+const mealSame = $("meal-same");
 const confirmButton = $("confirm");
 const cancelButton = $("cancel");
 
 /* --- Product / recipe --- */
 const dishKind = $("dish-kind");
 const dishName = $("dish-name");
+const dishSuggestion = $("dish-suggestion");
 const dishBasis = $("dish-basis");
 const dishServing = $("dish-serving-grams");
 const dishYieldField = $("dish-yield-field");
@@ -950,7 +1026,6 @@ const dishMicroMode = $("dish-micro-mode");
 const dishVitamins = $("dish-vitamins");
 const dishMinerals = $("dish-minerals");
 const dishAllergens = $("dish-allergens");
-const dishMicroSource = $("dish-micro-source");
 const ingredientsBlock = $("ingredients-block");
 const addIngredient = $("add-ingredient");
 const ingredientsList = $("ingredients-list");
@@ -978,6 +1053,8 @@ const searchBack = $("search-back");
 /* --- Portion --- */
 const portionSheet = $("portion-sheet");
 const portionTitle = $("portion-title");
+const portionInfo = $("portion-info");
+const portionAllergens = $("portion-allergens");
 const portionGrams = $("portion-grams");
 const portionMinus = $("portion-minus");
 const portionPlus = $("portion-plus");
@@ -1028,6 +1105,18 @@ const exportButton = $("export");
 const importButton = $("import");
 const importInput = $("import-input");
 const resetButton = $("reset");
+const storageStatus = $("storage-status");
+const backupButton = $("backup");
+const backupBox = $("backup-box");
+const backupStatus = $("backup-status");
+const backupKeyLine = $("backup-key");
+const backupCopy = $("backup-copy");
+const backupShare = $("backup-share");
+const restoreButton = $("restore");
+const restoreBox = $("restore-box");
+const restoreKey = $("restore-key");
+const restoreApply = $("restore-apply");
+const startDone = $("start-done");
 
 /* --- Day details --- */
 const dayRings = $("day-rings");
@@ -1110,9 +1199,16 @@ const invalidate = () => {
 
 const sortMeals = () => meals.sort((a, b) => a.eaten - b.eaten);
 
+// An item is stored as food id and grams: loadMeals takes the values from the food, so editing a food
+// changes the past days too
+const storedMeals = () => meals.map((m) => ({...m, items: m.items.map(({foodId, grams}) => ({foodId, grams}))}));
+
+// Items with the current values of their foods
+const makeItems = (items) => items.map(({foodId, grams}) => makeItem(findFood(foodId), grams));
+
 const saveMeals = () => {
     invalidate();
-    write("meals", meals);
+    write("meals", storedMeals());
     sortMeals();
 };
 
@@ -1141,8 +1237,7 @@ const loadPerson = () => {
 
 const loadMeals = () => {
     meals = read("meals", []).filter(Boolean);
-    // Saved scores follow the current health formula
-    meals.forEach((m) => m.items.forEach((i) => i.nutrition && (i.healthScore = computeHealth(i.nutrition, i.micro))));
+    meals.forEach((m) => (m.items = makeItems(m.items)));
     sortMeals();
 };
 
@@ -1169,8 +1264,8 @@ const loadTags = () => {
 const loadAll = () => {
     invalidate();
     loadPerson();
-    loadMeals();
     loadFoods();
+    loadMeals();
     loadLogs();
     loadTags();
 };
@@ -1199,19 +1294,21 @@ const updateRecents = (items) => {
 
 /* --- Export and import --- */
 
+// All the data for the export file and the copy on the server
+const appData = () => ({
+    app: APP_NAME,
+    exported: Date.now(),
+    meals: storedMeals(),
+    foods,
+    person: personToStore(),
+    ...logs,
+    tags,
+    favorites,
+    recents,
+});
+
 const exportData = () => {
-    const data = {
-        app: APP_NAME,
-        exported: Date.now(),
-        meals,
-        foods,
-        person: personToStore(),
-        ...logs,
-        tags,
-        favorites,
-        recents,
-    };
-    const blob = new Blob([JSON.stringify(data)], {type: "application/json"});
+    const blob = new Blob([JSON.stringify(appData())], {type: "application/json"});
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `${APP_NAME}-${getDateKey(new Date())}.json`;
@@ -1241,6 +1338,8 @@ const validImport = (data) => {
 
 const importData = (data) => {
     if (!STORAGE_KEYS.every((k) => write(k, data[k]))) return;
+    // The imported profile ends the start screen
+    document.body.classList.remove("start");
     loadAll();
     date = new Date();
     calendarDate = new Date(date);
@@ -1249,8 +1348,9 @@ const importData = (data) => {
 };
 
 const resetData = async () => {
-    STORAGE_KEYS.forEach((k) => localStorage.removeItem(k));
+    [...STORAGE_KEYS, "starterFoods"].forEach((k) => localStorage.removeItem(k));
     loadAll();
+    loadStarterFoods();
     await clearPhotos();
     date = new Date();
     calendarDate = new Date(date);
@@ -1502,6 +1602,8 @@ const renderPage = (name, withLink = true) => {
         renderStats();
     } else if (name === "person") {
         renderPerson();
+    } else if (name === "settings") {
+        renderStorageStatus();
     }
 };
 
@@ -1995,6 +2097,7 @@ const openMeal = (m, isNew) => {
     mealNote.value = meal.note;
     noteBlock.open = !!meal.note;
     mealDelete.classList.toggle("hidden", !meal.created);
+    mealRepeat.classList.toggle("hidden", !meal.created);
 
     renderPage("meal", isNew);
     renderMeal();
@@ -2004,6 +2107,39 @@ const renderMealHeader = () => {
     mealDate.textContent = getDateText(meal.eaten);
     mealTime.textContent = getTimeText(meal.eaten);
     mealType.textContent = S.mealTypes[meal.type];
+    renderSameMeal();
+};
+
+/* --- Repeating a meal --- */
+
+let sameMeal = null;
+
+// A new empty meal offers the last meal of its type in the 7 days before: «Как вчера: Овсянка, Кофе · 420 ккал»
+const renderSameMeal = () => {
+    const weekAgo = getDateKey(addDays(meal.eaten, -7));
+    sameMeal = meal.created || meal.items.length || mealText.value.trim()
+        ? null
+        : meals.findLast((m) => m.type === meal.type && m.key < meal.key && m.key >= weekAgo);
+    mealSame.classList.toggle("hidden", !sameMeal);
+    if (!sameMeal) return;
+    const day = sameMeal.key === getDateKey(addDays(meal.eaten, -1)) ? S.yesterday : getDateText(sameMeal.eaten);
+    const names = sameMeal.items.map((i) => clean(i.name)).join(", ");
+    mealSame.textContent = `${S.likeDay(day)}: ${names} · ${fmt(sumItems(sameMeal.items).calories)} ${S.kcal}`;
+};
+
+// The same foods, grams and tags
+mealSame.onclick = () => {
+    meal.items = makeItems(sameMeal.items);
+    sameMeal.tags.forEach((t) => mealTags.add(t));
+    renderItems();
+    renderMealTags();
+};
+
+// A saved meal again, as a new one at the current time
+mealRepeat.onclick = () => {
+    const saved = meals.find((m) => m.created === meal.created);
+    date = new Date();
+    openMeal({...newMeal(), items: makeItems(saved.items), tags: [...saved.tags]}, true);
 };
 
 const renderMeal = () => {
@@ -2083,6 +2219,7 @@ const growMealText = () => {
 mealText.addEventListener("input", () => {
     clearText.classList.toggle("hidden", !mealText.value);
     growMealText();
+    renderSameMeal();
     parseLater();
 });
 
@@ -2181,8 +2318,7 @@ const itemHtml = (item, i) => {
     const info = n
         ? `<span class="help right">${macrosText(n, g)}</span>`
         : `<span class="red">${S.notFound}</span>`;
-    // A red name warns about the allergens marked in the profile
-    const allergic = itemAllergens(item).some((a) => person.allergens.includes(a));
+    const allergic = userAllergens(findFood(item.foodId)).length;
     return `<div class="card-item ${isProblem(item) ? "bad" : ""}" data-i="${i}" role="button" tabindex="0">
         <div class="row gap-10">
             <div class="name ${allergic ? "red" : ""}">${clean(item.name)}</div>
@@ -2201,6 +2337,7 @@ const renderItems = () => {
         ? `<div class="small help mono">${macrosText(s)}</div><div>${fmt(s.grams)} ${S.g}</div>`
         : "";
     renderCta();
+    renderSameMeal();
 };
 
 const openItemCreation = (i) => {
@@ -2272,6 +2409,7 @@ const saveMeal = () => {
     meal.items = meal.items.map(({fragment, ...item}) => item);
     meal.tags = [...mealTags];
     meal.note = mealNote.value.trim();
+    keepFoods(meal.items.map((i) => i.foodId));
 
     if (meal.created) {
         const i = meals.findIndex((m) => m.created === meal.created);
@@ -2361,7 +2499,7 @@ const searchActiveFoods = () => {
     if (searchContext.quick) {
         if (searchTab === "recent") return recentPicks().map((p) => p.food);
         if (searchTab === "frequent") return frequentPicks().map((p) => p.food);
-        if (searchTab === "my") return foods.filter((f) => !f.archived);
+        if (searchTab === "my") return userFoods();
     }
 
     let dst = getActiveFoods();
@@ -2396,12 +2534,14 @@ const searchFoods = (query) => {
 
 const resultHtml = (food) => {
     const favorite = favorites.includes(food.id);
+    const details = foodDetails(food);
     const act = `<button class="icon-button" data-act="fav" aria-label="${S.favorites}" aria-pressed="${favorite}">
         <svg class="tool ${favorite ? "starred" : ""}"><use href="sprite.svg#star"></use></svg>
     </button>`;
     return `<div class="result" data-id="${food.id}" role="button" tabindex="0">
         <div class="col grow">
-            <span>${clean(food[lang])}</span>
+            <span class="${userAllergens(food).length ? "red" : ""}">${clean(foodName(food))}</span>
+            ${details ? `<span class="small help">${details}</span>` : ""}
             <span class="small help mono">${fmt(food.nutrition.calories)} ${S.kcal}</span>
             ${healthBar(food.healthScore)}
         </div>
@@ -2424,7 +2564,7 @@ const renderSearchResults = () => {
     if (
         searchContext.quick ||
         (searchTab !== "all" && searchTab !== "product") ||
-        matchFood(query)?.confidence >= CONFIDENT_MATCH
+        isConfident(matchFood(query))
     ) return;
 
     const key = `${searchTab}:${query}`;
@@ -2463,6 +2603,7 @@ searchTabs.onclick = (e) => {
 };
 
 const toggleFavorite = (id) => {
+    keepFoods([id]);
     favorites = favorites.includes(id)
         ? favorites.filter((x) => x !== id)
         : [...favorites, id];
@@ -2537,7 +2678,12 @@ const openPortion = (i, source = "meal") => {
     const item = portionItem();
     const food = findFood(item.foodId);
 
-    portionTitle.textContent = source === "ingredient" ? food[lang] : item.name;
+    portionTitle.textContent = source === "ingredient" ? foodName(food) : item.name;
+    portionInfo.textContent = food ? foodDetails(food) : "";
+    const allergens = userAllergens(food);
+    portionAllergens.textContent = allergens.length
+        ? `${S.allergens}: ${allergens.map(allergenName).join(", ").toLowerCase()}`
+        : "";
     portionGrams.value = String(item.grams);
 
     const exists = item.foodId != null;
@@ -2894,9 +3040,8 @@ applyWhen.onclick = applyWhenPicker;
 let dish = null;
 let microMode = "amount";
 
-const CUSTOM_ID_START = 1000000;
-
-const nextFoodId = () => Math.max(CUSTOM_ID_START - 1, ...foods.map((f) => f.id)) + 1;
+// Foods created by the user have negative ids: -1, -2...
+const nextFoodId = () => Math.min(0, ...foods.map((f) => f.id)) - 1;
 
 const DISH_LIMITS = {
     calories: {max: 900, decimals: 1},
@@ -2916,7 +3061,6 @@ const DISH_LIMITS = {
     cholesterol: {max: 10000, decimals: 0},
     caffeine: {max: 10000, decimals: 0},
 };
-const PREFILLED = ["fiber", "sugar", "salt", "satFat"];
 
 const renderDishMicro = () => {
     [[dishVitamins, VITAMIN_KEYS], [dishMinerals, MINERAL_KEYS]].forEach(([container, keys]) => {
@@ -2945,11 +3089,12 @@ const renderDishMicro = () => {
         input.addEventListener("input", () => {
             const amount = parseNumber(input.value) || 0;
             dish.micro[k] = percent ? (amount / 100) * normal : amount;
-            updateDish();
+            editDishValue(k);
         });
     });
 
     setSegment(dishMicroMode, microMode, "mode");
+    renderEstimated();
 };
 
 const showDishMicro = (show) => {
@@ -2959,7 +3104,7 @@ const showDishMicro = (show) => {
 
 // Segments, sections and lists of the form from dish
 const renderDish = () => {
-    // Only custom and cloud foods can be deleted, reference foods are read-only
+    // A cloud food not kept yet has nothing to delete
     dishArchive.classList.toggle("hidden", !foods.includes(dish.editing));
     setSegment(dishKind, dish.kind, "kind");
     setSegment(dishBasis, dish.basis, "basis");
@@ -2969,9 +3114,13 @@ const renderDish = () => {
     updateDish();
 };
 
-const openDishPage = ({food = null, name = "", action}) => {
+// A copy (the suggestion) opens the food as a new one
+const openDishPage = ({food = null, name = "", action, copy = false}) => {
     dish = {
-        editing: food,
+        editing: copy ? null : food,
+        // Its fields the form has not are kept on save
+        base: food,
+        suggestion: null,
         action,
         kind: food ? food.kind : "product",
         basis: "100",
@@ -2979,15 +3128,15 @@ const openDishPage = ({food = null, name = "", action}) => {
         micro: {...emptyMicro(), ...food?.micro},
         tags: new Set(food?.tags),
         allergens: new Set(food?.allergens),
+        estimated: new Set(food?.estimated),
     };
 
     dishName.value = food ? food[lang] : name;
+    dishSuggestion.classList.add("hidden");
     Object.entries(dishInputs).forEach(([k, input]) => {
         input.value = food ? fmt(food.nutrition[k], DISH_LIMITS[k].decimals) : "";
-        delete input.dataset.auto;
     });
     dishServing.value = food ? String(food.servingGrams) : "";
-    delete dishServing.dataset.auto;
     dishYield.value = food?.yieldGrams ? String(food.yieldGrams) : "";
     showDishMicro(false);
     microMode = "amount";
@@ -3044,7 +3193,6 @@ const renderDishKind = () => {
 onSegment(dishKind, "kind", (kind) => {
     dish.kind = kind;
     renderDishKind();
-    if (dish.editing && kind !== "recipe") matchRef();
     updateDish();
 });
 
@@ -3058,57 +3206,52 @@ onSegment(dishMicroMode, "mode", (mode) => {
     renderDishMicro();
 });
 
-/* --- Micronutrients and portion prefill from REFS --- */
-
-const prefill = (input, value, decimals) => {
-    if (input.value !== "" && !input.dataset.auto) return;
-    input.value = fmt(value, decimals);
-    input.dataset.auto = "1";
-};
-
-const matchRef = () => {
-    const match = matchFood(dishName.value, REFS);
-    dish.refName = match?.food[lang];
-
-    if (match) {
-        const f = match.food;
-        dish.micro = {...f.micro};
-        dish.allergens = new Set(f.allergens);
-        renderDishMicro();
-        renderDishChips();
-        prefill(dishServing, f.servingGrams, 0);
-        PREFILLED.forEach((k) =>
-            prefill(dishInputs[k], f.nutrition[k], DISH_LIMITS[k].decimals),
-        );
-    }
+// A value the user enters is not estimated
+const editDishValue = (k) => {
+    dish.estimated.delete(k);
     updateDish();
 };
 
-const matchRefLater = debounce(() => {
-    if (dish?.editing && dish.kind !== "recipe") matchRef();
-}, 400);
+// While a new food has only its name, a food of the user or the cloud like it is suggested under it
+const dishHasOnlyName = () =>
+    !dish.editing && dish.kind !== "recipe" && !dishServing.value && !dish.tags.size && !dish.allergens.size &&
+    Object.values(dishInputs).every((input) => !input.value) && MICRO_KEYS.every((k) => !dish.micro[k]);
+
+const suggestFood = async (name) => {
+    const match = matchFood(name, userFoods());
+    return isConfident(match) ? match.food : fetchCloudFood(name);
+};
+
+const suggestLater = debounce(async () => {
+    const name = dishName.value.trim();
+    if (!dish || name.length < 3 || !dishHasOnlyName()) return;
+    const food = await suggestFood(name);
+    if (!food || !dish || dishName.value.trim() !== name || !dishHasOnlyName()) return;
+    const details = foodDetails(food);
+    dish.suggestion = food;
+    dishSuggestion.innerHTML = `<span>${clean(foodName(food))}</span>${details ? `<span>${details}</span>` : ""}`;
+    dishSuggestion.classList.remove("hidden");
+}, 500);
+
+// Takes all the values of the suggested food; saving makes a new food
+dishSuggestion.onclick = () => openDishPage({food: dish.suggestion, action: dish.action, copy: true});
 
 dishName.addEventListener("input", () => {
-    if (dish.editing) matchRefLater();
+    dishSuggestion.classList.add("hidden");
     updateDish();
+    suggestLater();
 });
 
 Object.entries(dishInputs).forEach(([k, input]) => {
     const {max, decimals} = DISH_LIMITS[k];
     maskNumber(input, max, decimals);
-    input.addEventListener("input", () => {
-        delete input.dataset.auto;
-        updateDish();
-    });
+    input.addEventListener("input", () => editDishValue(k));
 });
 
-[dishServing, dishYield].forEach((input) => {
-    maskNumber(input, MAX_GRAMS, 0);
-    input.addEventListener("input", () => {
-        delete input.dataset.auto;
-        updateDish();
-    });
-});
+maskNumber(dishServing, MAX_GRAMS, 0);
+dishServing.addEventListener("input", () => editDishValue("servingGrams"));
+maskNumber(dishYield, MAX_GRAMS, 0);
+dishYield.addEventListener("input", () => updateDish());
 
 /* --- Reading and validating the form --- */
 
@@ -3167,8 +3310,16 @@ const updateDish = () => {
     );
 
     dishSave.disabled = !dst.valid;
-    dishMicroSource.textContent =
-        dish.kind !== "recipe" && dish.refName ? S.microFrom(dish.refName) : "";
+    renderEstimated();
+    if (!dishHasOnlyName()) dishSuggestion.classList.add("hidden");
+};
+
+// «≈» at the values the catalog estimated rather than measured; a recipe computes its values
+const renderEstimated = () => {
+    const inputs = {...dishInputs, servingGrams: dishServing};
+    MICRO_KEYS.forEach((k) => (inputs[k] = $(`dish-micro-${k}`)));
+    Object.entries(inputs).forEach(([k, input]) => input.closest(".field").querySelector(".label")
+        .classList.toggle("estimated", dish.kind !== "recipe" && dish.estimated.has(k)));
 };
 
 toggleMicro.onclick = () => showDishMicro(dishMicro.classList.contains("hidden"));
@@ -3210,6 +3361,7 @@ const renderDishChips = () => {
 
 bindTagChips(dishTags, () => dish.tags);
 bindTagChips(dishAllergens, () => dish.allergens);
+[dishTags, dishAllergens].forEach((chips) => chips.addEventListener("click", () => updateDish()));
 
 /* --- Save --- */
 
@@ -3217,31 +3369,40 @@ dishSave.onclick = () => {
     const r = readDish();
     if (!r.valid) return;
 
-    // Editing a reference food saves a new custom food: REFS are read-only
-    const i = foods.indexOf(dish.editing);
+    // Editing keeps the id, so the meals with the food change too; the base food gives the fields the form has not
     const name = dishName.value.trim();
     const food = {
-        id: i >= 0 ? dish.editing.id : nextFoodId(),
+        aliases: [],
+        pieceGrams: null,
+        tspGrams: null,
+        tbspGrams: null,
+        cupGrams: null,
+        density: 1,
+        cooks: [],
+        equipment: [],
+        brand: "",
+        ...dish.base,
+        id: dish.editing ? dish.editing.id : nextFoodId(),
         kind: dish.kind,
         ru: name,
         en: name,
-        aliases: [],
         nutrition: r.nutrition,
         micro: r.micro,
         ingredients: dish.kind === "recipe" ? dish.ingredients : [],
         yieldGrams: dish.kind === "recipe" ? r.yieldGrams : null,
         servingGrams: Math.round(r.servingGrams),
-        pieceGrams: null,
         healthScore: computeHealth(r.nutrition, r.micro),
         tags: [...dish.tags],
         allergens: [...dish.allergens],
-        custom: true,
+        estimated: dish.kind === "recipe" ? [] : [...dish.estimated],
         archived: false,
     };
 
-    if (i >= 0) foods[i] = food;
-    else foods.push(food);
+    if (dish.kind === "recipe") keepFoods(dish.ingredients.map((i) => i.foodId));
+    putFood(food);
     saveFoods();
+    loadMeals();
+    invalidate();
 
     closeDishPage(food);
 };
@@ -3480,6 +3641,13 @@ personAllergens.addEventListener("click", (e) => {
     button.classList.toggle("selected");
     savePerson();
 });
+
+// The start screen saves the profile even with the default values
+startDone.onclick = () => {
+    applyPersonForm();
+    document.body.classList.remove("start");
+    renderPage("diary");
+};
 
 onSegment(sexInput, "sex", (value) => {
     person.sex = value === "male" ? 1 : 0;
@@ -3725,6 +3893,87 @@ importInput.onchange = async () => {
 };
 
 resetButton.onclick = () => showModal(S.resetQuestion, resetData);
+
+/* --- Copy on the server --- */
+
+// The key of the browser: 32 base32 characters without I, L, O, U. The first 12 are the id of the copy on
+// the server; the other 20 (100 bits) are the password, which never leaves the browser
+const BACKUP_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
+
+const backupKeyText = (key) => key.match(/.{4}/g).join("-");
+
+// The key from the key itself, with or without hyphens, or from the link
+const parseBackupKey = (text) => {
+    const key = text.toLowerCase().replace(/.*#key=/, "").replace(/[\s-]/g, "");
+    return key.length === 32 && [...key].every((c) => BACKUP_ALPHABET.includes(c)) ? key : null;
+};
+
+// AES-GCM with the SHA-256 of the password
+const backupCipher = async (key) => crypto.subtle.importKey(
+    "raw", await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key.slice(12))), "AES-GCM", false,
+    ["encrypt", "decrypt"],
+);
+
+// base64 of a new random IV and the ciphertext: the same IV twice would reveal the data
+const encryptBackup = async (key, data) => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const text = new TextEncoder().encode(JSON.stringify(data));
+    const cipher = await crypto.subtle.encrypt({name: "AES-GCM", iv}, await backupCipher(key), text);
+    return btoa([...iv, ...new Uint8Array(cipher)].map((b) => String.fromCharCode(b)).join(""));
+};
+
+// Fails on a wrong password: AES-GCM checks the data
+const decryptBackup = async (key, data) => {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    const iv = bytes.slice(0, 12);
+    const text = await crypto.subtle.decrypt({name: "AES-GCM", iv}, await backupCipher(key), bytes.slice(12));
+    return JSON.parse(new TextDecoder().decode(text));
+};
+
+const copyBackupKey = () => navigator.clipboard.writeText(backupKeyText(read("backupKey")));
+
+backupButton.onclick = async () => {
+    // One key per browser: saving again replaces the same copy
+    const key = read("backupKey", "") ||
+        [...crypto.getRandomValues(new Uint8Array(32))].map((b) => BACKUP_ALPHABET[b & 31]).join("");
+    write("backupKey", key);
+    // The key is known before any request, so the tap still allows copying it
+    copyBackupKey().catch(() => {});
+    backupKeyLine.textContent = backupKeyText(key);
+    backupStatus.textContent = S.backupSaving;
+    backupShare.classList.toggle("hidden", !navigator.share);
+    backupBox.classList.remove("hidden");
+    const body = JSON.stringify({id: key.slice(0, 12), data: await encryptBackup(key, appData())});
+    const res = await fetch(BACKUP_API_URL, {method: "POST", body}).catch(() => null);
+    backupStatus.textContent = res?.ok ? S.backupSaved : S.backupFailed;
+};
+
+backupCopy.onclick = () => copyBackupKey().then(() => (backupStatus.textContent = S.keyCopied), () => {});
+
+// The part after # stays in the browser
+backupShare.onclick = () => {
+    const url = `${location.origin}${location.pathname}#key=${backupKeyText(read("backupKey"))}`;
+    navigator.share({url}).catch(() => {});
+};
+
+const restoreBackup = async (text) => {
+    const key = parseBackupKey(text);
+    if (!key) return showMessage(S.backupWrongKey);
+    const res = await fetch(`${BACKUP_API_URL}?id=${key.slice(0, 12)}`).catch(() => null);
+    if (!res?.ok) return showMessage(res?.status === 404 ? S.backupNotFound : S.backupFailed);
+    const data = await res.json().then((r) => decryptBackup(key, r.data)).catch(() => null);
+    if (!data) return showMessage(S.backupWrongKey);
+    if (!validImport(data)) return showMessage(S.importError);
+    showModal(S.restoreQuestion, () => importData(data));
+};
+
+restoreButton.onclick = () => restoreBox.classList.toggle("hidden");
+restoreApply.onclick = () => restoreBackup(restoreKey.value);
+
+// Without the permission the browser may clear the data when space runs low
+const renderStorageStatus = async () => {
+    storageStatus.textContent = (await navigator.storage?.persisted()) ? S.storageProtected : S.storageUnprotected;
+};
 
 // ==========================================================================
 // 24. STATISTICS: PERIOD AND BUCKETS
@@ -4479,10 +4728,10 @@ const renderStats = () => {
             MICRO_KEYS.map((k) => [k, average(loggedSums.map((s) => s.micro[k]))]),
         );
         const sorted = microEntries(micro).sort((a, b) => b.value - a.value);
-        // Own foods usually have no micronutrients, which lowers the totals
+        // Foods created by the user usually have no micronutrients, which lowers the totals
         const noMicro = sumItems(
             rangeItems.filter(
-                (i) => i.foodId >= CUSTOM_ID_START && MICRO_KEYS.every((k) => !i.micro[k]),
+                (i) => i.foodId < 0 && MICRO_KEYS.every((k) => !i.micro[k]),
             ),
         );
         const note = noMicro?.calories
@@ -4549,14 +4798,25 @@ document.querySelectorAll("input:not([type=file])").forEach((input) => {
 
 (() => {
     setLanguage();
-    REFS.forEach((r, i) => (REFS[i] = refFood(r)));
+    navigator.storage?.persist();
     loadAll();
+    loadStarterFoods();
 
     page = pages.diary;
     link = navLinks.diary;
     activePeriod = periodArea.querySelector(".active");
 
     renderDiary();
+    // The start screen until the profile is saved
+    if (!read("person", null)) {
+        document.body.classList.add("start");
+        renderPage("person", false);
+    }
+    // A link to the copy on the server: the key leaves the address at once
+    if (location.hash.startsWith("#key=")) {
+        restoreBackup(location.hash);
+        history.replaceState(null, "", location.pathname + location.search);
+    }
 
     openPhotoStore().then((db) => {
         if (!db) return;

@@ -7,14 +7,18 @@ implementation; this document defines intent, data contracts, invariants, and sa
 
 - Static SPA: `index.html`, `style.css`, `script.js`.
 - All application logic belongs in `script.js`.
-- Foods have two sources: read-only `REFS` (`foods.js`) and editable `foods` (localStorage).
+- Foods of the user are `foods` (localStorage): the starter set of the language (`foods/<lang>.jsonl`),
+  foods the user created (negative ids) and cloud foods the user used. Cloud foods found in a session stay
+  in memory (`cloudFoods`) until used.
 - Main data path: `getActiveFoods()` → search/parser/matching → meal items or recipe ingredients →
   `sumItems()` → diary and statistics.
-- Preserve per-100-g nutrition, item grams, custom IDs, archived-food exclusion, and local-first
+- Preserve per-100-g nutrition, item grams, food IDs, archived-food exclusion, and local-first
   behavior.
 - A confident local match is `>= CONFIDENT_MATCH` (`0.9`): below it the cloud is asked, since the
   food may be another one with almost the same words ("гречневая каша на молоке" → "рисовая каша на
-  молоке", 0.81). The cloud duplicate check uses the same threshold.
+  молоке", 0.81). Foods of the user have an edge of `USER_EDGE` (`0.05`): one of them is confident from
+  `0.85` (`isConfident`), and a cloud answer is taken only when its confidence beats the best food of the
+  user by more than `0.05`. The cloud duplicate check uses `isConfident` too.
 - Never save a meal with zero items or any `foodId == null` item.
 - Reuse existing sheets, cards, tags, icons, numeric masks, and translations.
 - Do not add frameworks, dependencies, modules, or additional JS files.
@@ -27,25 +31,25 @@ Single-user, offline-first food diary installed as a PWA. The user can:
 
 - record meals by text parsing, voice, photo, search, or quick picks;
 - track calories, macros, micronutrients, health score, water, sleep, steps, and weight;
-- create/edit/archive custom products, dishes, and recipes;
+- create/edit/archive products, dishes, and recipes;
 - view diary history and 13 statistics charts for day/week/month;
 - export/import all local data;
+- save an encrypted copy on the server for 7 days and restore it by key (section 15);
 - optionally sync meal photos to remote storage.
 
-Out of scope: accounts, cross-device sync, barcode scanning, social features, medical advice,
-server-side meal storage.
+Out of scope: accounts, continuous cross-device sync, barcode scanning, social features, medical advice,
+readable server-side meal storage (the server keeps only the encrypted copy).
 
 ### Hard rules
 
 - Vanilla HTML/CSS/JS only; no build step, package manager, imports, or external libraries.
 - Keep all logic in `script.js`.
-- Preserve existing file structure and script order:
-  `foods.js` → `data.js` → `script.js`.
+- Preserve existing file structure and script order: `data.js` → `script.js`.
 - New user-facing text belongs in both RU/EN translation sets. Existing hardcoded `OK` controls are
   intentional.
 - Preserve existing layout, UI patterns, data compatibility, and behavior unless explicitly changed.
 - Avoid `??`/`??=`; use explicit null checks in the current style.
-- Do not leave temporary test files or servers behind.
+- Do not leave temporary test files or servers behind. `tests.html` is the permanent autotest page.
 
 ### Files
 
@@ -55,16 +59,22 @@ server-side meal storage.
 | `style.css` | Layout, components, themes |
 | `script.js` | State, logic, rendering |
 | `data.js` | RU/EN translations, defaults |
-| `foods.js` | Reference foods (`window.REFS`) in the format of the cloud function |
 | `sprite.svg` | Shared icons |
 | `sw.js` | Service worker/cache |
 | `manifest.webmanifest` | PWA metadata |
 | `privacy.html` | Privacy page |
+| `tests.html` | Autotests: run the app in a sandboxed iframe (not cached, not linked from the app) |
+| `foods/ru.jsonl`, `foods/en.jsonl` | Starter foods of each language: ≤200 records of the cloud function (one per line, without `confidence`); not in the SW cache |
+
+Starter sets: popular, varied foods of every group (grains, bread, dairy, eggs, meat, fish, vegetables, fruit,
+nuts, soups, mains, salads, fast food, sweets, drinks, oils and sauces); the compositions differ by language.
+Built by asking the function of the language for each name and taking the record when its confidence is
+`>= 0.95` and it has no brand; a name it was found by, if different, is added to `names`.
 
 ## 2. Architecture and State
 
 ```text
-REFS + foods
+foods + cloudFoods
    ↓
 getActiveFoods()
    ↓
@@ -80,8 +90,8 @@ diary, stats, totals
 Runtime state:
 
 ```js
-REFS              // read-only reference foods
-foods             // custom and cloud foods
+foods             // foods of the user: starter, created, used cloud foods
+cloudFoods        // cloud foods found in this session and not used yet
 meals             // saved meals
 person            // body data, goals, targets
 logs              // water, sleep, steps, weight arrays
@@ -91,22 +101,28 @@ S, lang           // translations and language
 favorites, recents, tags
 ```
 
-On boot: choose RU/EN from `navigator.language`, apply translations, convert `REFS` records to Food
-(`refFood`, with health scores),
-load local data, render today, open IndexedDB photos, garbage-collect photos, start optional sync.
+On boot: choose RU/EN from `navigator.language`, apply translations, load local data, load the starter
+foods unless loaded (`loadStarterFoods`), render today (or the start screen while the profile was never
+saved, section 13), open IndexedDB photos, garbage-collect photos, start optional sync.
+
+Starter foods: until localStorage `starterFoods` is `true`, every launch fetches `foods/${lang}.jsonl` from
+the app origin and adds each record (`refFood`) whose id is not in `foods`; the flag is set after they are
+saved. Offline the fetch fails silently and is repeated next launch, even if the user has foods already.
+Reset removes the flag and loads them again.
 
 ### Canonical terms
 
 | Term | Meaning |
 | --- | --- |
-| Active food | Non-archived custom/cloud food or any `REFS` food |
+| Active food | Non-archived food of `foods` or any of `cloudFoods` |
 | Resolved item | Meal item with a non-null `foodId` |
 | Unresolved item | Meal item with `foodId == null`; red card |
 | Fragment | Temporary normalized parser key on a draft item |
 | Food editor | `#dish-page`, the product/dish/recipe form/detail view |
 | Search sheet | Normal search |
 | Quick sheet | Search opened by the star icon |
-| Cloud food | Food returned by the cloud function and merged into `foods` |
+| Cloud food | Food returned by the cloud function: in `cloudFoods` until used, then in `foods` |
+| Created food | Food the user created in the food editor: negative id |
 
 ### Conventions
 
@@ -134,9 +150,13 @@ load local data, render today, open IndexedDB photos, garbage-collect photos, st
   ingredients: [{ foodId, grams }],
   yieldGrams: number | null,
   servingGrams, pieceGrams: number | null,
+  tspGrams, tbspGrams, cupGrams: number | null,  // catalog sizes of the spoons and the 240 ml cup
+  density,                        // g per ml, 1 when unknown
   healthScore: number | null,
-  tags: [], allergens?: [],       // ALLERGENS keys: foods.js and editor; none for cloud and old foods
-  custom: boolean, archived: boolean
+  tags: [], allergens: [],        // ALLERGENS keys
+  cooks: [], equipment: [], brand: "",  // catalog keys; names in data.js (equipment: [record.equipment])
+  estimated: [],                  // Food keys the catalog estimated rather than measured
+  archived: boolean
 }
 ```
 
@@ -152,37 +172,39 @@ load local data, render today, open IndexedDB photos, garbage-collect photos, st
   those of the cloud food function; names: `allergenNames` in `data.js`.
 - Cooking methods, equipment and brands of catalog records are keys too; their names are
   `cookNames`, `equipmentNames` and `brandNames` in `data.js`.
-- `servingGrams` is the default search portion.
+- `servingGrams` is the default search portion: `sizes.middle`, else `medium`, else `plate`, else 100.
 - `pieceGrams` is used for piece conversion; fallback is serving grams.
 - `ingredients` is non-empty only for app-created recipes.
-- Custom/cloud IDs start at `1_000_000`.
-- Cloud foods arrive as catalog records and are converted by `refFood()` (see section 6).
+- IDs: catalog foods (starter and cloud) keep the catalog id, shared by the RU and EN catalogs; foods the
+  user creates get `nextFoodId()`: one less than the smallest id, `-1` first. Editing keeps the id.
+- Catalog records are converted by `refFood()` (see section 6) through `CATALOG_PATHS`: Food key → paths
+  in the record, the first with a value wins (`salt` = `minerals.na / 400`). The same table maps the
+  record's `estimated` paths (`"nutrients.fiber"`, `"sizes.middle"`...) to Food keys; paths without a key
+  (`nutrients.free_salt`) are dropped.
 - Archived foods are excluded from active search, favorites, and quick picks.
 
-### Reference food record (`foods.js`)
+### Catalog record (starter files and cloud)
 
 One JSON object per food, in the format of the cloud function (section 6); values per 100 g:
 
 ```js
 {
-  id, name, kind,               // name: lowercase Russian; id is referenced by meals; kind "dish", default "product"
+  id, name, kind,               // name: lowercase, in the catalog language; id is referenced by meals; kind "dish", default "product"
   nutrients: { energy, protein, fat, carbohydrate, fiber, sugar, free_sugar, fat_trans, alcohol,
                water, lactose, starch, cholesterol, caffeine },
   vitamins: { a, c, d, e, k, b1, b2, b3, b5, b6, b12, b9, "omega-3", "omega-6", "omega-9" },
   minerals: { ca, fe, k, mg, zn, p, cu, mn, se, i, na },  // na mg → salt = na / 400 g
   fatty_acids: { saturated, "omega-3", "omega-6", "omega-9" },  // cloud omega acids are here or in vitamins
   sugars: { lactose },           // cloud records: lactose is here or in nutrients
-  sizes: { middle, piece },      // serving and piece grams
-  names: [],                     // synonyms (ru and en) for search
-  allergens: []                  // ALLERGENS keys, by hand from the usual recipe; absent when none
+  sizes: { middle, medium, plate, piece, tsp, tbsp, cup },  // grams: serving, piece, spoons, 240 ml cup
+  names: [],                     // synonyms for search
+  allergens: [], cooks: [], equipment, brand   // keys (equipment: one string key); absent when none
 }
 ```
 
-- `refFood()` in `script.js` converts records (foods.js and cloud) to Food: capitalized `name` →
-  `ru` and `en` (no English names: the English UI shows Russian ones), `names` → `aliases`.
+- `refFood()` in `script.js` converts records (starter and cloud) to Food: capitalized `name` →
+  `ru` and `en` (a catalog has the names of its language), `names` → `aliases`.
 - Missing keys count as `0`; other catalog keys are ignored.
-- In `foods.js`, B1–B5, omega acids, P, Cu, Mn, Se, I, water, lactose, starch, cholesterol and
-  caffeine come from the cloud catalog record with the same name and macros (81 of 127 foods).
 
 ### Meal and item
 
@@ -203,8 +225,12 @@ Meal types: `0 snack`, `1 breakfast`, `2 lunch`, `3 dinner`.
 
 - `meal.created` is the meal identity.
 - `fragment` exists only on draft parsed items and is stripped before save.
-- Item nutrition is a snapshot; historical meals remain stable if foods change.
-- Unresolved means `foodId == null`.
+- Stored item (localStorage and export): `{foodId, grams}` (`storedMeals()`, ~30 characters instead of
+  ~690). `loadMeals` expands them with `makeItems` (`makeItem(findFood(foodId), grams)`), so `loadFoods`
+  runs first; the rest of the code sees full items. The foods of saved meals are always in `foods`: cloud foods are kept
+  on save, deleted foods stay archived. Editing a food changes past days: `dishSave` reloads the meals.
+- Recipe ingredients are `{foodId, grams}` too.
+- Unresolved means `foodId == null`; such items are never saved.
 
 ### Person, logs, misc
 
@@ -236,6 +262,8 @@ localStorage keys:
 meals, foods, person, weight, water, sleep, steps, tags, favorites, recents
 ```
 
+Service keys (not exported): `starterFoods` (starter set loaded), `backupKey` (the key of the server copy).
+
 Photo DB: IndexedDB `FoodDiaryPhotos`, store `photos`.
 
 - `saveMeals()` sorts by `eaten` and invalidates calendar caches.
@@ -249,7 +277,7 @@ Photo DB: IndexedDB `FoodDiaryPhotos`, store `photos`.
 Active list:
 
 ```js
-[...foods.filter(f => !f.archived), ...REFS]
+[...foods.filter(f => !f.archived), ...cloudFoods]
 ```
 
 Normalization: lowercase, `ё→е`, remove punctuation, split hyphens/whitespace, Russian stemming,
@@ -259,7 +287,7 @@ basic English plurals. Match against `ru`, `en`, and aliases.
 
 - empty query → `[]`;
 - keep candidates with confidence `>= 0.5`;
-- sort by confidence, custom-over-reference, favorite, usage frequency, shorter name.
+- sort by confidence, food of the user before a cloud food, favorite, usage frequency, shorter name.
 
 `matchFood` returns the top candidate or `null`.
 
@@ -273,6 +301,8 @@ Limits:
 
 ### Request
 
+`CLOUD_FOOD_API_URL[lang]`: the function of the app language (RU and EN catalogs share record ids).
+
 ```text
 CLOUD_FOOD_API_URL = https://functions.yandexcloud.net/d4enp13s8b7ud4jp9hgu
 GET <url>?query=<name>
@@ -283,41 +313,55 @@ GET <url>?query=<name>
 
 ### Response
 
-One food in the `foods.js` record format (without id, kind), or `null` when nothing is found:
+One catalog record (section 3) with `confidence`, or `null` when nothing is found:
 
 ```js
 {
-  name, names: [],
+  id, name, names: [], kind,
   nutrients, vitamins, minerals, fatty_acids, sizes,
+  allergens, cooks, equipment, brand,
   confidence                    // 0..1, how well the food matches the query
-  // other keys (brand, cooks, sugars, amino_acids...) are ignored
+  // other keys (estimated, sugars, amino_acids...) are ignored
 }
 ```
 
 - `confidence < 0.8` → ignored: a weak match is another food ("apple" → Fanta Apple).
-- The food must resemble the query (`resemblesQuery`): `name` or one of `names` has
-  `phraseSimilarity >= 0.8` with it, begins with it ("солянка" → "солянка городская"), or begins with
-  its first word and has all its other words ("вино 16%" → "вино десертное 16%"; "apple" is not
-  "fanta apple"). The function also answers
-  a word being typed ("хинк" → асафетида via "хинг"), which this rejects.
+- `confidence <= best match among userFoods() + USER_EDGE` → ignored: the food of the user wins
+  ("греча": гречка 0.8 beats an answer of 0.83, not one of 0.9).
+- The food must resemble the query (`resemblesQuery`): `name` or one of `names` shares `>= 0.8` of the
+  words with it in any order (`wordShare`: matched words of both phrases, a similar word counts in part:
+  "вино белое" → "сухое белое вино", "йогурт клубничный" → "клубничный йогурт 1%"), begins with it
+  ("солянка" → "солянка городская"), or begins with its first word and has all its other words ("вино 16%" →
+  "вино десертное 16%"). Rejected: "apple" → "fanta apple", "суп" → "приправа для супа", "хлеб" →
+  "банановый хлеб" (one word of two or four). The function also answers a word being typed ("хинк" →
+  асафетида via "хинг"), which this rejects. Of 61 checked queries plus 18 new ones, only 4 changed with the
+  word-share rule, all to the right food.
+- `phraseSimilarity = 0.9 * wordShare + 0.1 * similarity` of the whole strings (local matching).
 - Converted by `refFood({...r, names: [...names, query]})`: the query becomes a synonym so the
-  item it came from matches; kind is `product`.
+  item it came from matches; kind is the record's, `product` by default; the catalog id is kept.
 - `null`, non-2xx, invalid JSON, or network error → no food for that name.
 - Failure is silent and MUST NOT interrupt the current flow.
 
 ### Merge
 
 ```js
-mergeCloudFood(food):            // true when added
-  if matchFood(food[lang]).confidence >= CONFIDENT_MATCH: return false   // a local food has this name
-  food.id = nextFoodId(); foods.push(food); save; return true
+mergeCloudFood(food):            // true when added to the search
+  if foods has food.id not archived: return false                       // the user has this food
+  if isConfident(matchFood(food[lang])): return false                    // a local food has this name
+  cloudFoods.push(food); return true
 ```
+
+A cloud food lives in memory only; `findFood` looks in `cloudFoods` first, then in `foods`.
+`keepFoods(ids)` moves the cloud foods with these ids to `foods` and saves; it runs on meal save (item
+food ids), on favorite toggle and on recipe save (ingredient ids), since they refer to foods by id.
+`putFood(food)` replaces the food with the same id in `foods` (or appends it) and drops it from
+`cloudFoods`: a deleted food chosen again from the cloud comes back with its id and the catalog data.
 
 ### Triggers and guards
 
 Search:
 
-- Query non-empty, no local match `>= CONFIDENT_MATCH`, not quick mode, tab `all` or `product`.
+- Query non-empty, no confident local match (`isConfident`), not quick mode, tab `all` or `product`.
 - Ineligible tabs: dish, recipe, quick tabs.
 - `cloudSearchKey` prevents repeating the same `tab:query` request.
 - Reset key on open, query change, or tab change.
@@ -325,8 +369,8 @@ Search:
 
 Meal:
 
-- `parseMeal` leaves a weak local match (`< CONFIDENT_MATCH`) unresolved, so it waits for the cloud, unless
-  the name is in `cloudMisses`.
+- `parseMeal` leaves a weak local match (not `isConfident`: a food of the user below `0.85`, a cloud food of
+  the session below `0.9`) unresolved, so it waits for the cloud, unless the name is in `cloudMisses`.
 - After parse, `loadCloudItems` requests the unresolved names not in `cloudMisses`.
 - A name without a new food (none found, or a duplicate of a local one) goes to `cloudMisses`
   and takes its weak local match; offline every name does.
@@ -347,11 +391,22 @@ Normal tabs: `all`, `product`, `dish`, `recipe`.
 
 Quick tabs: `recent`, `frequent`, `favorites`, `my`.
 
-- My = all non-archived custom foods.
+- My = all non-archived foods of `foods`.
 - Quick favorites live under the star tab; there is no normal favorites tab.
 - Active tab has an accent underline.
 
-Results show localized name, calories/100 g, health bar, and a favorite-star button.
+Results show the name with the brand, the cooking methods and equipment line, calories/100 g, health bar,
+and a favorite-star button.
+
+Brand, cooking methods, equipment (keys, names in `data.js`):
+
+- `foodName(food)`: name, then the brand after a hyphen: «Латте - KFC». `makeItem` puts it into
+  `item.name`, so the meal card and the diary show it.
+- `foodDetails(food)`: cooking methods, then equipment, comma-separated: «жареное, сковорода»; small grey
+  line under the name only where a food is chosen: search results, quick lists, portion sheet
+  (`#portion-info`) and the dish-form suggestion. Not on meal cards or in the diary.
+- No line when empty; keys missing from the dictionaries are not shown. Dictionary text is not passed
+  through `clean()` (it would drop the commas).
 
 Selection:
 
@@ -376,6 +431,16 @@ Ingredient search excludes the recipe being edited.
 - Star: quick picks.
 - Plus: blank food editor.
 
+### Repeating a meal
+
+- A new meal with no items and no text shows `#meal-same` under the text field (`renderSameMeal`, run by
+  `renderMealHeader`, `renderItems` and text input): the last saved meal of the same type in the 7 days
+  before the meal's day, «Как вчера: Овсянка, Кофе · 420 ккал» (another day: «Как 19 дек: …»).
+- A tap adds the same foods and grams (`makeItems`: `makeItem` from the current foods) and its tags;
+  items or text hide the line.
+- A saved meal has `#meal-repeat` («Повторить») above «Удалить»: it opens a new unsaved meal at the current
+  time (today, type by the hour) with the foods, grams and tags of the saved version.
+
 ### Parsing
 
 Split fragments on:
@@ -385,7 +450,7 @@ Split fragments on:
 - `and`, `with`, `и`, `с`, `со`;
 - `+`.
 
-If a whole fragment matches locally at `>= CONFIDENT_MATCH`, do not split it further.
+If a whole fragment matches locally (`isConfident`), do not split it further.
 
 `parseQuantity`:
 
@@ -398,20 +463,26 @@ If a whole fragment matches locally at `>= CONFIDENT_MATCH`, do not split it fur
 
 | Unit | Grams |
 | --- | ---: |
-| g, ml | 1 |
-| kg, l | 1000 |
+| g | 1 |
+| kg | 1000 |
+| ml, l | 1, 1000 × `density` |
 | piece | `pieceGrams || servingGrams || 100` |
-| tsp | 5 |
-| tbsp | 15 |
-| cup | 200 |
+| tsp | `tspGrams || 5 × density` |
+| tbsp | `tbspGrams || 15 × density` |
+| cup | `cupGrams || 240 × density` (240 ml in both languages, as `sizes.cup` of the catalog) |
 | serving | `servingGrams || 100` |
+
+`density` (g per ml) comes from the catalog sizes: `cup / 240`, else `tbsp / 15`, else `tsp / 5`, else 1;
+the cup goes first since the catalog spoons are uneven (milk: 1.2 by a spoon, 1.0 by the cup; black tea spoons
+weigh the dry leaves).
+A food the user creates has 1; one copied from the suggestion keeps the source's.
 
 Grams are rounded and at least 1.
 
 ### Draft items
 
 Each fragment becomes a resolved item (best local match) or unresolved red card; a weak match
-(`< CONFIDENT_MATCH`) is unresolved until the cloud answers (section 6).
+(not `isConfident`) is unresolved until the cloud answers (section 6).
 
 `applyParse` preserves by `fragment`:
 
@@ -469,8 +540,10 @@ Fields:
 - units sit inside the fields of the expanded section (`.unit-field`), localized: nutrients `S.g`
   (cholesterol, caffeine `S.mg`), micros `S[MICRO_UNITS[k]]` (`g`, `mg`, `mcg`); the
   calories/protein/fat/carbs row has none, it is too narrow for «ккал»;
-- allergens: chips of `ALLERGENS`, any number; a reference food opens with its `foods.js`
-  allergens; a recipe gets the allergens of each added ingredient (they can be unselected);
+- «≈» before the label of a value in `food.estimated` (`.label.estimated`, `renderEstimated`; not for a
+  recipe); a value the user enters loses it (`editDishValue`), and the food is saved without that key;
+- allergens: chips of `ALLERGENS`, any number; a food opens with its allergens; a recipe gets the
+  allergens of each added ingredient (they can be unselected);
 - ingredients (recipe);
 - tags.
 
@@ -494,27 +567,38 @@ per-100g = total / (yieldGrams || total grams)
 
 Save:
 
-- new food gets `nextFoodId()`;
-- existing custom/cloud food keeps ID;
-- editing a reference food saves a new custom food (`REFS` are read-only);
+- new food gets `nextFoodId()` (negative);
+- editing any food (starter, cloud, created) keeps its ID and the fields the form has not (aliases,
+  pieceGrams, cooks, equipment, brand: taken from `dish.base`); `putFood` replaces it in `foods` (a cloud
+  food enters `foods`);
+- a recipe keeps its cloud ingredients (`keepFoods`);
 - name is saved to both `ru` and `en`;
 - build complete Food, save, then close to meal/recipe/return.
 
-Archive (custom/cloud foods only) sets `archived: true`, removes from favorites, saves; historical
-meal items stay.
+Archive (foods of `foods` only; the button is hidden for a cloud food not kept) sets `archived: true`,
+removes from favorites, saves; the food is never removed, historical meal items stay. The question
+does not promise unchanged records: edits change them.
 
-Name matching:
+Name suggestion (new food only):
 
-- new products do not auto-search `REFS` while typing;
-- editing an existing non-recipe food may prefill from `REFS` after a match (micronutrients,
-  allergens, secondary nutrients, serving);
-- preserve this behavior unless asked.
+- while the food is new (`dish.editing` null), not a recipe, and only the name is filled
+  (`dishHasOnlyName`: no nutrients, micros, serving, tags or allergens), 500 ms after typing and from
+  3 characters, `suggestFood(name)` looks for a food of the user (`isConfident`) or else asks the cloud
+  (`fetchCloudFood`, with the user edge of section 6);
+- the found food shows under the name in grey (`#dish-suggestion`): name with brand, and the cooking
+  methods and equipment line; typing the name hides it until the next answer; filling anything else
+  hides it (`updateDish`, chip clicks);
+- a tap opens the food as a copy (`openDishPage({food, action, copy: true})`): every value (name, kind,
+  nutrients, micros, allergens, tags, serving, `estimated`) is in the form, and its other fields (cooks,
+  equipment, brand, pieceGrams, aliases) are kept from `dish.base`; saving makes a new food (negative id);
+- an existing food gets no suggestion and no auto-prefill.
 
 ## 10. Portion Sheet
 
 Opened from a resolved meal item or recipe ingredient.
 
-- title, grams input, minus/plus, create/delete/OK;
+- title (name with brand), cooking methods and equipment line, the user's allergens of the food (red),
+  grams input, minus/plus, create/delete/OK;
 - max 5000 g, min 1 on save;
 - step = serving grams or 100;
 - OK saves and recalculates recipe if ingredient;
@@ -597,6 +681,14 @@ for the weight trend, whose axis does not start at zero).
 
 Fields: birthdate, sex, height, weight, activity.
 
+Start screen: while localStorage has no `person` (never saved), init adds `body.start` and opens the profile
+page without a nav link. CSS hides `.start-hidden` (sleep, steps, water targets and the norms), the nav bar,
+and shows `.start-only`: a title with a short explanation (`S.startTitle`, `S.startText`) and the round save
+button `#start-done`. What stays: sex, birthdate, height, weight, activity, desired weight, allergies, with
+the usual masks and save-on-blur. `#start-done` applies the form (saves the profile even with defaults),
+removes `start` and opens the diary. Sex defaults to male (`DEFAULT_PERSON.sex = 1`, male active in the
+markup).
+
 Activity levels: `1.20, 1.375, 1.55, 1.725, 1.90`; slider supports 1.0–2.0 and labels nearest.
 
 Automatic goals:
@@ -630,10 +722,11 @@ Manual override: editing a calculated field adds its key to `person.manual`; acc
 the label restores automatic values.
 
 Allergies: the last profile section, chips of all `ALLERGENS` (`renderChips`, like the meal and
-food editor tags and the editor allergens); a tap toggles the key in `person.allergens` and saves at once. Used by: meal item cards
-(the name is red when the item's food has a marked allergen) and
-`#day-micro` (marked allergens of each food in red). `itemAllergens(item)` gives an item's
-allergens from its food.
+food editor tags and the editor allergens); a tap toggles the key in `person.allergens` and saves at once.
+`userAllergens(food)` gives the marked allergens of a food; the name is red when it has any on meal item
+cards, search results and quick lists, and the portion sheet lists them in red (`#portion-allergens`:
+«Аллергены: коровье молоко, лактоза», empty when none). `#day-micro` shows the marked allergens of each
+food in red. `itemAllergens(item)` gives an item's allergens from its food.
 
 Health score:
 
@@ -652,7 +745,7 @@ score = 100                           // per 100 g
   + 10*clamp(microCoverage/5)
 ```
 
-Foods saved before `alcohol` was added have none. Round and clamp to 0–100; `0` is a score (sweets, sausages), `null` is unknown. Saved custom foods
+Foods saved before `alcohol` was added have none. Round and clamp to 0–100; `0` is a score (sweets, sausages), `null` is unknown. Saved foods
 and meal items get their score recomputed on load, so they follow the current formula.
 `healthColor(score)`: theme `--red` → `--yellow` (50) → `--green` (100) via `color-mix`.
 
@@ -670,12 +763,14 @@ and meal items get their score recomputed on load, so they follow the current fo
 
 ## 15. Settings, Import, Export, Reset
 
-Export `yamnyam-YYYYMMDD.json`:
+Export `yamnyam-YYYYMMDD.json` (data from `appData()`, the same for the server copy):
 
 ```js
 {app:"yamnyam", exported, meals, foods, person,
  weight, water, sleep, steps, tags, favorites, recents}
 ```
+
+`meals` in the storage format (items `{foodId, grams}`), so import writes it as is.
 
 Photos excluded.
 
@@ -686,21 +781,48 @@ Import validates:
 - required arrays;
 - meals with finite `created`/`eaten` and array items.
 
-Import replaces storage, reloads state, returns to today, GC photos. Reset clears storage and
-photos, reloads defaults.
+Import replaces storage, ends the start screen, reloads state, returns to today, GC photos. Reset clears
+storage and photos, reloads defaults.
+
+### Copy on the server
+
+- Key of the browser: `backupKey` in localStorage, made on the first save from `crypto.getRandomValues`:
+  32 characters of `BACKUP_ALPHABET` (base32 without i, l, o, u), shown and copied in groups of 4
+  (`k7f3-9qxm-…`). The first 12 characters (60 bits) are the id on the server; the last 20 (100 bits) are
+  the password and never leave the browser. One key per browser: saving again replaces the same copy.
+- «Сохранить копию на сервере» (`#backup`): the key goes to the clipboard at once (known before any request,
+  so the tap allows it; a refusal is silent), `#backup-box` shows the status, the key, «Скопировать», «Поделиться
+  ссылкой» (`navigator.share`, hidden without it) and the note «Копия хранится 7 дней…». Then
+  `appData()` is encrypted (`encryptBackup`: AES-GCM with the SHA-256 of the password, a new random 12-byte
+  IV each time) and sent as `POST {id, data}`, `data` = base64(IV + ciphertext).
+- «Восстановить по ключу» (`#restore`) shows `#restore-key` with OK; a link `<app>#key=…` restores at init and
+  `history.replaceState` removes the key from the address. `parseBackupKey` accepts the key with or without
+  hyphens and in any case, or the whole link. Then `GET ?id=` → `decryptBackup` → `validImport` → question
+  `S.restoreQuestion` → `importData`.
+- Messages: not a key or not decrypted — `S.backupWrongKey`; 404 — `S.backupNotFound`; network or server
+  error — `S.backupFailed`; not valid data — `S.importError`.
+- Photos are not included. An installed iPhone PWA and Safari keep data apart: in the PWA paste the key.
+
+Function contract (`BACKUP_API_URL`, placeholder until the function exists): `POST {id, data}` up to 5 MB saves
+`backups/<id>` with overwrite; `GET ?id=<id>` → `{data}` or 404. Storage: a bucket with a 7-day lifecycle
+rule (overwrite restarts it), CORS for the app address, id format and size checks.
 
 Settings also includes support, mail, and privacy links.
+
+Storage protection: init calls `navigator.storage?.persist()` once per launch; `#storage-status` at the
+end of settings says whether the browser may clear the data when space runs low
+(`navigator.storage.persisted()`, `S.storageProtected` / `S.storageUnprotected`). Without the API the
+warning is shown and nothing fails.
 
 ## 16. PWA, Localization, UI
 
 PWA:
 
 - standalone portrait install; maskable icons;
-- service worker pre-caches shell and `foods.js`;
-- separate food cache;
+- service worker pre-caches the shell; the starter files are not pre-cached (they end up in localStorage);
 - network-first navigation; cache-first static assets;
 - non-GET/cross-origin requests pass through;
-- cache versions: `CODE_VERSION` (shell/assets), `REFS_VERSION` (`foods.js`); a JS/CSS change
+- cache version: `CODE_VERSION` (shell/assets); a JS/CSS change
   without an `index.html` change reaches users only after a `CODE_VERSION` bump; installs bypass
   the HTTP cache;
 - app works offline after first load; cloud/photo remote actions need network;
@@ -734,6 +856,7 @@ Known intentional UI facts:
 | Cloud request/JSON | empty result, silent |
 | Photo save | localized photo error |
 | Photo sync | retry up to 5, then error |
+| Server copy | status `S.backupFailed`; restore messages in section 15 |
 | Missing food | unresolved/empty |
 | Unresolved meal save | blocked, first red card flashes |
 | Offline | local diary continues |
@@ -763,8 +886,10 @@ profile: profile, person-allergens
 
 | Function | Role |
 | --- | --- |
-| `refFood` | `foods.js` record → Food |
-| `findFood` | custom first, then REFS |
+| `refFood` | catalog record → Food |
+| `findFood` | `cloudFoods` first, then `foods` |
+| `loadStarterFoods` | starter set into `foods` until loaded |
+| `keepFoods` / `putFood` | a used cloud food or an edited food into `foods` |
 | `getActiveFoods` | active list |
 | `matchScore` / `rankFoods` / `matchFood` | matching |
 | `fetchCloudFood` / `resemblesQuery` / `mergeCloudFood` | cloud |
@@ -778,6 +903,9 @@ profile: profile, person-allergens
 | `renderStats` / `renderPerson` | stats/profile |
 | `loadAll` / `save*` | persistence |
 | `syncPhotos` / `gcPhotos` | photos |
+| `appData` / `exportData` / `validImport` / `importData` | file export and import |
+| `encryptBackup` / `decryptBackup` / `restoreBackup` | copy on the server |
+| `renderSameMeal` / `makeItems` | repeating a meal; stored items → items |
 
 ### Change map
 
@@ -787,7 +915,7 @@ profile: profile, person-allergens
 - Search: `SEARCH_TABS`, `QUICK_TABS`, `searchActiveFoods`, `searchFoods`, `resultHtml`,
   `renderSearchResults`, `pickFood`.
 - Cloud: `fetchCloudFood`, `resemblesQuery`, `mergeCloudFood`, search trigger, meal trigger;
-  preserve one query per request, catalog response, `CONFIDENT_MATCH`, silent failure.
+  preserve one query per request, catalog response, `isConfident`, silent failure.
 - Stats: `getRange`, `getBuckets`, chart renderers, `renderStats`.
 - Translation: both `data.js` languages; use `data-i18n*`.
 - Icons: add `<symbol>` in `sprite.svg`; use `sprite.svg#id`; no inline duplicate paths.
@@ -799,9 +927,15 @@ Static checks:
 ```bash
 node --check script.js
 node --check data.js
-node --check foods.js
 git diff --check
 ```
+
+Autotests: open `tests.html` from a local server (`python3 -m http.server`). Each group loads the app
+into a hidden `srcdoc` iframe with in-memory `localStorage`, no IndexedDB (the photo cleanup would delete
+real photos), no service worker or `navigator.storage`, and a fake `fetch` that answers the cloud food
+function, the starter foods and the backup function from test data. App internals are reached through
+`contentWindow.eval`. The summary line says how many tests passed. Add tests for every change in
+behavior.
 
 Browser smoke test:
 
@@ -819,7 +953,7 @@ Complete when:
 1. Requested behavior works.
 2. Existing meal/search/parser flows still work.
 3. Local results win before cloud.
-4. Cloud duplicates are skipped at `CONFIDENT_MATCH`.
+4. Cloud duplicates are skipped (`isConfident`); a food of the user almost as good as a cloud answer wins.
 5. Unresolved meals remain blocked.
 6. Recipe totals use ingredients and yield.
 7. Diary/stats totals stay consistent.
@@ -834,11 +968,11 @@ Complete when:
 | Setting | Location |
 | --- | --- |
 | Cloud food endpoint | `CLOUD_FOOD_API_URL` in `script.js` |
+| Server copy endpoint | `BACKUP_API_URL` in `script.js` |
 | Photo API | `window.PHOTO_API_URL` before `script.js` |
-| Reference foods | `foods.js` |
+| Starter foods | `foods/ru.jsonl`, `foods/en.jsonl` |
 | Translations/default tags | `data.js` |
 | Static cache version | `CODE_VERSION` in `sw.js` |
-| Food cache version | `REFS_VERSION` in `sw.js` |
 | PWA metadata/icons | `manifest.webmanifest` |
 | Photo DB | `FoodDiaryPhotos` |
 | Export app ID | `"yamnyam"` |
