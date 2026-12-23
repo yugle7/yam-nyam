@@ -33,11 +33,11 @@ jobs:
         uses: actions/checkout@v4
       - name: Setup Pages
         uses: actions/configure-pages@v4
-      # Publish only the app files (same list as sw.js), not docs or the foods.jsonl catalog
+      # Publish only the app files (same list as sw.js), not docs or the foods catalog
       - name: Collect site files
         run: |
           mkdir _site
-          cp -r index.html privacy.html style.css foods.js data.js script.js sw.js \
+          cp -r index.html privacy.html style.css foods/ru.jsonl foods/en.jsonl data.js script.js sw.js \
             sprite.svg favicon.svg manifest.webmanifest icons _site/
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
