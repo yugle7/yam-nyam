@@ -7,12 +7,15 @@
         body { font: 14px/1.5 system-ui, sans-serif; margin: 16px; }
         .pass { color: #2a7a2a; }
         .fail { color: #c0392b; }
+        .miss { color: #888; }
         iframe { position: absolute; left: -10000px; width: 375px; height: 700px; }
     </style>
 </head>
 <body>
 <h1 id="summary">…</h1>
 <ol id="results"></ol>
+<h2 id="bench"></h2>
+<ol id="misses"></ol>
 <script>
 // Autotests. Each group loads the app into a fresh hidden iframe, where storage, the service worker
 // and the network are replaced: the real data of the app is never touched.
@@ -70,6 +73,22 @@ const CLOUD = {
         "греча": {id: 2005, name: "греча", nutrients: n(330, 12, 3, 62), confidence: 0.83},
         "оливъе": {id: 2006, name: "салат оливье", names: ["оливъе"], kind: "dish", nutrients: n(198, 5, 16, 8),
             confidence: 0.9},
+        "хлеб с маслом": {id: 2007, name: "бутерброд с маслом", names: ["хлеб с маслом"], kind: "dish",
+            nutrients: n(330, 6, 18, 36), sizes: {piece: 40}, confidence: 0.96},
+        // A quantity the app does not read: only the function knows the grams of the plate
+        "тарелка супа": {id: 2008, name: "суп", kind: "dish", nutrients: n(40, 2, 1.5, 5), confidence: 0.95,
+            amount: {value: 1, unit: "plate", grams: 300}},
+        "тарелка гречки": {id: 3216, name: "гречка", nutrients: n(110, 4.2, 1.1, 21.3), confidence: 0.95,
+            amount: {value: 1, unit: "plate", grams: 250}},
+        // The number is part of the name
+        "ессентуки 17": {id: 2009, name: "ессентуки 17", nutrients: n(0, 0, 0, 0), sizes: {middle: 500}, confidence: 0.98},
+        "7up": {id: 2010, name: "7up", nutrients: n(40, 0, 0, 10), sizes: {middle: 330}, confidence: 0.99},
+        "хлеб 8 злаков": {id: 2011, name: "хлеб 8 злаков", nutrients: n(250, 9, 4, 44), sizes: {piece: 40}, confidence: 1},
+        "каша 5 злаков": {id: 2012, name: "многозерновая кашка 5 злаков", kind: "dish", nutrients: n(90, 3, 1.5, 16),
+            sizes: {middle: 250}, confidence: 0.85},
+        "сыр 4": {id: 2013, name: "киш 4 сыра", kind: "dish", nutrients: n(300, 12, 20, 18), confidence: 0.86},
+        "пицца 4 сыра 2 куска": {id: 2014, name: "пицца 4 сыра", kind: "dish", nutrients: n(270, 11, 12, 30),
+            sizes: {middle: 212, slice: 110}, confidence: 0.95, amount: {value: 2, unit: "chunk", grams: 220}},
     },
     en: {
         "milk": {id: 1003, name: "milk", nutrients: n(60, 2.9, 3.2, 4.7), allergens: ["cowsMilk"], confidence: 1},
@@ -108,7 +127,8 @@ const fakeFetch = (lang, server) => async (url, options = {}) => {
     if (query != null) {
         server.queries.push(query);
         server.urls.push(url.origin + url.pathname);
-        const r = CLOUD[lang][query];
+        // Like the function, the food is found without the quantity: «хинкали 3 шт» → хинкали
+        const r = CLOUD[lang][query] || CLOUD[lang][query.replace(/\d+(?:[.,]\d+)?\s*(?:шт|г|мл)?/g, "").trim()];
         return r ? json(r) : json(null, 404);
     }
     throw new TypeError("offline");
@@ -236,6 +256,27 @@ const tests = async () => {
         check("слабое совпадение ждёт облако: греча ≈ гречка на 0,8", run(`parseMeal("греча")`)[0].foodId, null);
         check("«гречневая каша на молоке» не путается с рисовой",
             brief(run(`parseMeal("гречневая каша на молоке")`))[0].foodId, 1005);
+        const grams = (text) => run(`parseMeal(${JSON.stringify(text)})`).map((i) => [i.foodId, i.grams]);
+        check("без запятой: количество начинает блюдо", grams("пять яблок и два яйца"), [[1009, 900], [1001, 110]]);
+        check("текст кончается количеством — количества после блюд", grams("яйцо 1 шт молоко 200 мл"),
+            [[1001, 55], [1003, 208]]);
+        check("за количеством количество — оно предыдущему блюду", grams("гречка двести грамм два яйца"),
+            [[3216, 200], [1001, 110]]);
+        check("числа словами: полтора, пол литра, двести пятьдесят",
+            ["полтора стакана молока", "поллитра воды", "двести пятьдесят грамм гречки"].map((t) => grams(t)[0][1]),
+            [375, 500, 250]);
+        check("«на пару» — не два", run(`parseMeal("рыба на пару")`).map((i) => i.name), ["Рыба на пару"]);
+        check("точка перед заглавной буквой делит блюда", grams("Гречка 150 г. Кофе."), [[3216, 150], [1002, 200]]);
+        check("точка после сокращения не делит", run(`splitPieces("Dr. Pepper. Кофе")`), ["dr. pepper", "кофе"]);
+        check("пробел перед процентом — часть названия", grams("молоко 3,2 %"), grams("молоко 3,2%"));
+        const bread = createFood(run, "хлеб 8 злаков", 250);
+        const pizza = createFood(run, "пицца четыре сыра", 270);
+        check("своё блюдо с числом в названии — целиком и одна порция", grams("хлеб 8 злаков, гречка 150 г"),
+            [[bread, 100], [3216, 150]]);
+        check("и с числом словами", grams("пицца четыре сыра"), [[pizza, 100]]);
+        check("своё блюдо с числом и количество после названия", grams("хлеб 8 злаков 2 куска"), [[bread, 200]]);
+        check("и перед названием", grams("150 г пицца 4 сыра, гречка"), [[pizza, 150], [3216, 200]]);
+        check("обычное количество — не название", grams("гречка 150 г"), [[3216, 150]]);
     });
 
     await group("Суммы и полезность", {}, (w, run) => {
@@ -260,10 +301,60 @@ const tests = async () => {
         await until(() => run(`meal.items[0].foodId != null`));
         check("облако распознало хинкали", run(`meal.items[0].name`), "Хинкали");
         check("слабый ответ отброшен: apple → Fanta Apple", await run(`fetchCloudFood("apple")`), null);
-        const f = await run(`fetchCloudFood("сырники")`);
+        const f = (await run(`fetchCloudFood("сырники")`)).food;
         check("ключи записи облака", [f.id, f.allergens, f.cooks, f.equipment, f.brand],
             [17838, ["cowsMilk", "eggs"], [], [], "kfc"]);
         check("запрос ушёл в функцию языка", w.testState.server.queries.includes("сырники"), true);
+
+        run(`openMeal(newMeal(), true); mealText.value = "хлеб с маслом"; applyParse()`);
+        check("«с» делит, пока облако не ответило", run(`meal.items.length`), 2);
+        await until(() => run(`meal.items.length === 1`));
+        check("облако знает кусок целиком — одно блюдо", [run(`meal.items[0].foodId`),
+            w.testState.server.queries.includes("хлеб с маслом")], [2007, true]);
+
+        run(`openMeal(newMeal(), true); mealText.value = "тарелка супа"; applyParse()`);
+        await until(() => run(`meal.items[0].foodId != null`));
+        check("количество прочитало только облако — его граммы", run(`[meal.items[0].foodId, meal.items[0].grams]`),
+            [2008, 300]);
+        check("и название с количеством — не синоним", run(`findFood(2008).aliases`), []);
+
+        run(`openMeal(newMeal(), true); mealText.value = "тарелка гречки"; applyParse()`);
+        await until(() => run(`meal.items[0].foodId != null`));
+        check("блюдо уже есть у пользователя — его блюдо с граммами облака",
+            run(`[meal.items[0].foodId, meal.items[0].grams]`), [3216, 250]);
+
+        run(`openMeal(newMeal(), true); mealText.value = "Ессентуки 17"; applyParse()`);
+        await until(() => run(`meal.items[0].foodId != null`));
+        check("число в названии ответа — не количество: одна порция",
+            run(`[meal.items[0].foodId, meal.items[0].grams]`), [2009, 500]);
+        check("и название без числа — не синоним", run(`findFood(2009).aliases`), []);
+
+        run(`openMeal(newMeal(), true); mealText.value = "7up"; applyParse()`);
+        await until(() => run(`meal.items[0].foodId != null`));
+        check("число в начале названия ответа — тоже одна порция", run(`[meal.items[0].foodId, meal.items[0].grams]`),
+            [2010, 330]);
+
+        run(`openMeal(newMeal(), true); mealText.value = "хлеб 8 злаков, кофе"; applyParse()`);
+        check("число в середине делит, пока облако не ответило", run(`meal.items.length`), 3);
+        await until(() => run(`meal.items.length === 2`));
+        check("облако знает часть целиком с числом — одно блюдо", run(`[meal.items[0].foodId, meal.items[0].grams]`),
+            [2011, 40]);
+
+        check("слова запроса подряд в ответе, слово другой формы: каша 5 злаков → кашка",
+            await run(`fetchCloudFood("каша 5 злаков").then((a) => [a.food.id, a.grams, a.whole])`), [2012, 250, true]);
+        check("слова не подряд — число не часть названия: сыр 4 → киш 4 сыра — нет",
+            await run(`fetchCloudFood("сыр 4")`), null);
+
+        run(`openMeal(newMeal(), true); mealText.value = "пицца 4 сыра 2 куска"; applyParse()`);
+        await until(() => run(`meal.items.length === 1 && meal.items[0].foodId != null`));
+        check("название с числом и количество после него — одно блюдо с граммами облака",
+            run(`[meal.items[0].foodId, meal.items[0].grams]`), [2014, 220]);
+
+        for (const time of ["первый", "второй"]) {
+            run(`openMeal(newMeal(), true); mealText.value = "каша 5 злаков"; applyParse()`);
+            await until(() => run(`meal.items.length === 1 && meal.items[0].foodId != null`));
+            check(`ответ с блюдом, уже пришедшим из облака, не теряется: ${time} раз`, run(`meal.items[0].foodId`), 2012);
+        }
     });
 
     await group("Блюда пользователя", {}, async (w, run) => {
@@ -288,8 +379,7 @@ const tests = async () => {
         check("снова выбранное из облака восстановлено, без дубля",
             run(`foods.filter((f) => f.id === 2001).map((f) => f.archived)`), [false]);
 
-        const found = await run(`fetchCloudFood("сырники")`);
-        run(`mergeCloudFood`)(found);
+        run(`mergeCloudFood`)((await run(`fetchCloudFood("сырники")`)).food);
         run(`toggleFavorite(17838)`);
         check("облачное блюдо в избранном — в foods", run(`foods.some((f) => f.id === 17838)`), true);
 
@@ -318,7 +408,7 @@ const tests = async () => {
         run(`openMeal(newMeal(), true); mealText.value = "оливъе"; applyParse()`);
         await until(() => run(`meal.items[0].foodId != null`));
         check("облако 0,9 против своих 0,8 — облачное", run(`meal.items[0].foodId`), 2006);
-        run(`mergeCloudFood`)(await run(`fetchCloudFood("хинкали")`));
+        run(`mergeCloudFood`)((await run(`fetchCloudFood("хинкали")`)).food);
         createFood(run, "хинкали", 230);
         check("при равной уверенности своё раньше облачного",
             run(`rankFoods("хинкали").map((m) => [m.food.id, m.confidence])`), [[-3, 1], [2001, 1]]);
@@ -697,13 +787,294 @@ const tests = async () => {
         check("разбор", brief(run(`parseMeal("2 bananas")`)), [{foodId: 564, name: "Banana", grams: 240}]);
         check("порция — sizes.medium, если нет middle", run(`findFood(7488).servingGrams`), 200);
         check("cup — 240 мл и на английском", brief(run(`parseMeal("1 cup coffee")`))[0].grams, 240);
-        check("облако на английском", (await run(`fetchCloudFood("milk")`)).allergens, ["cowsMilk"]);
+        check("a couple of — два", brief(run(`parseMeal("a couple of bananas")`)), [{foodId: 564, name: "Banana", grams: 240}]);
+        check("облако на английском", (await run(`fetchCloudFood("milk")`)).food.allergens, ["cowsMilk"]);
         check("адрес английской функции", w.testState.server.urls,
             ["https://functions.yandexcloud.net/d4eb0frst5l638a2vqov"]);
     });
 };
 
-tests().then(() => {
+/* --- Parsing benchmark: the share of phrases parsed right without the network, not a pass/fail test --- */
+
+// Its own foods with plain sizes, so the expected grams are easy to count
+const BENCH_FOODS = {
+    ru: [
+        {id: 1, name: "гречка", names: ["гречневая каша"], sizes: {middle: 200, cup: 180, tbsp: 20}},
+        {id: 2, name: "рис", names: ["рис отварной"], sizes: {middle: 180, cup: 200}},
+        {id: 3, name: "овсянка", names: ["овсяная каша"], kind: "dish", sizes: {middle: 250}},
+        {id: 4, name: "макароны", names: ["паста", "спагетти"], sizes: {middle: 220}},
+        {id: 5, name: "картофельное пюре", names: ["пюре"], kind: "dish", sizes: {middle: 200}},
+        {id: 6, name: "яйцо куриное", names: ["яйцо", "яйца"], sizes: {piece: 50}},
+        {id: 7, name: "омлет", kind: "dish", sizes: {middle: 150}},
+        {id: 8, name: "котлета", kind: "dish", sizes: {piece: 80}},
+        {id: 9, name: "куриная грудка", sizes: {piece: 200, middle: 150}},
+        {id: 10, name: "сосиска", names: ["сосиски"], sizes: {piece: 50}},
+        {id: 11, name: "борщ", kind: "dish", sizes: {middle: 300}},
+        {id: 12, name: "хлеб", names: ["батон", "белый хлеб"], sizes: {piece: 30}},
+        {id: 13, name: "масло сливочное", names: ["масло"], sizes: {tbsp: 15, tsp: 5}},
+        {id: 14, name: "сыр", sizes: {piece: 20}},
+        {id: 15, name: "творог", sizes: {middle: 150, tbsp: 25}},
+        {id: 16, name: "сметана", sizes: {middle: 50, tbsp: 20, tsp: 7}},
+        {id: 17, name: "молоко", sizes: {cup: 250}},
+        {id: 18, name: "кефир", sizes: {cup: 250}},
+        {id: 19, name: "йогурт", sizes: {piece: 125}},
+        {id: 20, name: "кофе", sizes: {middle: 200}},
+        {id: 21, name: "чай", sizes: {middle: 250}},
+        {id: 22, name: "сахар", sizes: {tsp: 5, tbsp: 15}},
+        {id: 23, name: "мед", sizes: {tsp: 8, tbsp: 24}},
+        {id: 24, name: "яблоко", sizes: {piece: 180}},
+        {id: 25, name: "банан", sizes: {piece: 120}},
+        {id: 26, name: "апельсин", sizes: {piece: 200}},
+        {id: 27, name: "виноград", sizes: {middle: 100, cup: 150}},
+        {id: 28, name: "помидор", names: ["томат"], sizes: {piece: 120}},
+        {id: 29, name: "огурец", sizes: {piece: 100}},
+        {id: 30, name: "салат овощной", names: ["салат"], kind: "dish", sizes: {middle: 150}},
+        {id: 31, name: "шоколад", sizes: {piece: 5, middle: 25}},
+        {id: 32, name: "печенье", sizes: {piece: 10}},
+        {id: 33, name: "пицца", kind: "dish", sizes: {piece: 120}},
+        {id: 34, name: "вода"},
+        {id: 35, name: "апельсиновый сок", names: ["сок"], sizes: {cup: 250}},
+        {id: 36, name: "вино красное", names: ["вино"], sizes: {middle: 150}},
+        {id: 37, name: "пиво", sizes: {middle: 500}},
+        {id: 38, name: "кофе с молоком", kind: "dish", sizes: {middle: 250}},
+        {id: 39, name: "бутерброд с сыром", kind: "dish", sizes: {piece: 60}},
+        {id: 40, name: "куриный суп", names: ["суп куриный"], kind: "dish", sizes: {middle: 300}},
+        {id: 41, name: "грецкие орехи", names: ["орехи"], sizes: {piece: 5, middle: 30}},
+        {id: 42, name: "масло оливковое", names: ["оливковое масло"], sizes: {tbsp: 14}},
+        {id: 43, name: "сметана 15%", sizes: {middle: 50, tbsp: 20}},
+        {id: 44, name: "хлеб 8 злаков", sizes: {piece: 40}},
+        {id: 45, name: "пицца четыре сыра", kind: "dish", sizes: {piece: 130}},
+        {id: 46, name: "ессентуки 17", sizes: {middle: 500}},
+        {id: 47, name: "торт три шоколада", kind: "dish", sizes: {piece: 100}},
+    ],
+    en: [
+        {id: 101, name: "banana", sizes: {piece: 120}},
+        {id: 102, name: "apple", sizes: {piece: 180}},
+        {id: 103, name: "egg", names: ["eggs"], sizes: {piece: 50}},
+        {id: 104, name: "oatmeal", names: ["oat porridge", "porridge"], kind: "dish", sizes: {middle: 250}},
+        {id: 105, name: "chicken breast", sizes: {piece: 200, middle: 150}},
+        {id: 106, name: "rice", sizes: {middle: 180, cup: 180}},
+        {id: 107, name: "coffee", sizes: {middle: 240}},
+        {id: 108, name: "milk", sizes: {cup: 240}},
+        {id: 109, name: "tea", sizes: {middle: 240}},
+        {id: 110, name: "bread", names: ["toast"], sizes: {piece: 30}},
+        {id: 111, name: "butter", sizes: {tbsp: 14, tsp: 5}},
+        {id: 112, name: "cheese", sizes: {piece: 20}},
+        {id: 113, name: "orange juice", names: ["juice"], sizes: {cup: 240}},
+        {id: 114, name: "pizza", kind: "dish", sizes: {piece: 110}},
+        {id: 115, name: "yogurt", sizes: {piece: 150}},
+        {id: 116, name: "water"},
+        {id: 117, name: "honey", sizes: {tsp: 7, tbsp: 21}},
+        {id: 118, name: "salad", kind: "dish", sizes: {middle: 150}},
+        {id: 119, name: "dr pepper", names: ["dr. pepper"], sizes: {middle: 355}},
+        {id: 120, name: "7up", sizes: {middle: 330}},
+        {id: 121, name: "glass noodles", kind: "dish", sizes: {middle: 200}},
+        {id: 122, name: "half and half", sizes: {middle: 30, tbsp: 15}},
+        {id: 123, name: "five spice chicken", kind: "dish", sizes: {middle: 250}},
+    ],
+};
+
+// Phrases as people write and say them, by theme, and the foods with grams a person means; an unknown food
+// keeps its name. A written quantity differs from the serving, so a wrong split shows. Hard and ambiguous
+// phrases stay on purpose: a miss shows what the parser cannot do yet
+const BENCH = [
+    {title: "Запятые, точки с запятой, строки", lang: "ru", cases: [
+        ["гречка 200 г, 2 яйца, кофе", [["Гречка", 200], ["Яйцо куриное", 100], ["Кофе", 200]]],
+        ["овсянка, банан, чай", [["Овсянка", 250], ["Банан", 120], ["Чай", 250]]],
+        ["борщ; хлеб 2 куска; сметана", [["Борщ", 300], ["Хлеб", 60], ["Сметана", 50]]],
+        ["рис 150 г\nкуриная грудка 180 г", [["Рис", 150], ["Куриная грудка", 180]]],
+        ["котлета, пюре 250 г, салат", [["Котлета", 80], ["Картофельное пюре", 250], ["Салат овощной", 150]]],
+        ["овсянка 300 г, банан, кофе с молоком, 2 печенья",
+            [["Овсянка", 300], ["Банан", 120], ["Кофе с молоком", 250], ["Печенье", 20]]],
+    ]},
+    {title: "Единицы", lang: "ru", cases: [
+        ["200 гр творога", [["Творог", 200]]],
+        ["0,3 кг макарон", [["Макароны", 300]]],
+        ["1,5 л воды", [["Вода", 1500]]],
+        ["250 мл кефира", [["Кефир", 260]]],
+        ["стакан кефира", [["Кефир", 250]]],
+        ["2 стакана молока", [["Молоко", 500]]],
+        ["чашка чая", [["Чай", 240]]],
+        ["кружка кофе", [["Кофе", 240]]],
+        ["ложка сметаны", [["Сметана", 20]]],
+        ["2 ч.л. сахара", [["Сахар", 10]]],
+        ["столовая ложка мёда", [["Мед", 24]]],
+        ["кусок пиццы", [["Пицца", 120]]],
+        ["2 куска пиццы", [["Пицца", 240]]],
+        ["порция гречки", [["Гречка", 200]]],
+        ["2 порции борща", [["Борщ", 600]]],
+        ["150г гречки", [["Гречка", 150]]],
+        ["0.5л пива", [["Пиво", 500]]],
+        ["3шт печенья", [["Печенье", 30]]],
+        ["гречка 150", [["Гречка", 150]]],
+        ["печенье 3", [["Печенье", 30]]],
+    ]},
+    {title: "Числа словами", lang: "ru", cases: [
+        ["два яйца", [["Яйцо куриное", 100]]],
+        ["одна котлета", [["Котлета", 80]]],
+        ["одну сосиску", [["Сосиска", 50]]],
+        ["двести грамм творога", [["Творог", 200]]],
+        ["триста пятьдесят мл молока", [["Молоко", 365]]],
+        ["полтора стакана кефира", [["Кефир", 375]]],
+        ["пол стакана молока", [["Молоко", 125]]],
+        ["полкило винограда", [["Виноград", 500]]],
+        ["половина банана", [["Банан", 60]]],
+        ["полбанана", [["Банан", 60]]],
+        ["три чайные ложки сахара", [["Сахар", 15]]],
+        ["десять орехов", [["Грецкие орехи", 50]]],
+        ["пару сосисок", [["Сосиска", 100]]],
+        ["пять печенек", [["Печенье", 50]]],
+    ]},
+    {title: "Речь без запятых", lang: "ru", cases: [
+        ["три яблока два банана один апельсин", [["Яблоко", 540], ["Банан", 240], ["Апельсин", 200]]],
+        ["гречка 180 грамм котлета две штуки", [["Гречка", 180], ["Котлета", 160]]],
+        ["кофе 150 мл сахар 2 чайные ложки", [["Кофе", 150], ["Сахар", 10]]],
+        ["салат 120 г куриная грудка 100 г рис 150 г", [["Салат овощной", 120], ["Куриная грудка", 100], ["Рис", 150]]],
+        ["куриная грудка сто восемьдесят грамм и рис", [["Куриная грудка", 180], ["Рис", 180]]],
+        ["200 г творога 2 ложки сметаны", [["Творог", 200], ["Сметана", 40]]],
+        ["творог 200 г со сметаной", [["Творог", 200], ["Сметана", 50]]],
+        ["пять печенек и стакан молока", [["Печенье", 50], ["Молоко", 250]]],
+        ["гречка сто пятьдесят грамм два яйца", [["Гречка", 150], ["Яйцо куриное", 100]]],
+        // Ambiguous: the quantity may belong to either food; the parser gives it to the next one
+        ["яблоко 2 банана", [["Яблоко", 180], ["Банан", 240]]],
+        ["гречка 150 г кофе", [["Гречка", 150], ["Кофе", 200]]],
+    ]},
+    {title: "«и», «с», «+»", lang: "ru", cases: [
+        ["кофе с молоком", [["Кофе с молоком", 250]]],
+        ["бутерброд с сыром", [["Бутерброд с сыром", 60]]],
+        ["гречка с котлетой", [["Гречка", 200], ["Котлета", 80]]],
+        ["две сосиски и пюре", [["Сосиска", 100], ["Картофельное пюре", 200]]],
+        ["рис и куриная грудка", [["Рис", 180], ["Куриная грудка", 200]]],
+        ["банан + яблоко", [["Банан", 120], ["Яблоко", 180]]],
+        ["рыба на пару", [["Рыба на пару", 100]]],
+    ]},
+    {title: "Дроби и проценты", lang: "ru", cases: [
+        ["вода 0,5 л", [["Вода", 500]]],
+        ["молоко 1.5 стакана", [["Молоко", 375]]],
+        ["кефир 1% 200 мл", [["Кефир", 208]]],
+        ["2,5 стакана воды", [["Вода", 600]]],
+    ]},
+    {title: "Падежи и опечатки", lang: "ru", cases: [
+        ["три котлеты", [["Котлета", 240]]],
+        ["два огурца", [["Огурец", 200]]],
+        ["помидоры 2 шт", [["Помидор", 240]]],
+        ["4 сосиски", [["Сосиска", 200]]],
+        ["бананы 3 штуки", [["Банан", 360]]],
+        ["пару яиц", [["Яйцо куриное", 100]]],
+        ["гречкаа 120 г", [["Гречка", 120]]],
+        ["кофэ", [["Кофе", 200]]],
+    ]},
+    {title: "Точки и регистр", lang: "ru", cases: [
+        ["ГРЕЧКА 120 Г", [["Гречка", 120]]],
+        ["кофе!", [["Кофе", 200]]],
+        ["Гречка 150 г. Кофе.", [["Гречка", 150], ["Кофе", 200]]],
+    ]},
+    {title: "Лишние слова и множители", lang: "ru", cases: [
+        ["съел две котлеты", [["Котлета", 160]]],
+        ["выпил стакан сока", [["Апельсиновый сок", 250]]],
+        ["на завтрак овсянка и кофе", [["Овсянка", 250], ["Кофе", 200]]],
+        ["борщ тарелка, хлеб 2 куска, сметана ложка", [["Борщ", 300], ["Хлеб", 60], ["Сметана", 20]]],
+        ["кофе x2", [["Кофе", 400]]],
+    ]},
+    {title: "Неизвестные блюда", lang: "ru", cases: [
+        ["две шаурмы", [["Шаурмы", 200]]],
+        ["хинкали 5 шт", [["Хинкали", 500]]],
+        ["суши 8 штук", [["Суши", 800]]],
+    ]},
+    // The user has these foods: their numbers and units are part of the name, not a quantity
+    {title: "Названия с числами", lang: "ru", cases: [
+        ["сметана 15 %", [["Сметана 15%", 50]]],
+        ["сметана 15% 2 ложки", [["Сметана 15%", 40]]],
+        ["хлеб 8 злаков", [["Хлеб 8 злаков", 40]]],
+        ["хлеб 8 злаков 2 куска", [["Хлеб 8 злаков", 80]]],
+        ["пицца четыре сыра", [["Пицца четыре сыра", 130]]],
+        ["торт три шоколада", [["Торт три шоколада", 100]]],
+        ["Ессентуки 17", [["Ессентуки 17", 500]]],
+        ["пицца четыре сыра 2 куска", [["Пицца четыре сыра", 260]]],
+        ["Ессентуки 17 0,5 л", [["Ессентуки 17", 500]]],
+        ["хлеб 8 злаков 100 г, сметана 15% ложка", [["Хлеб 8 злаков", 100], ["Сметана 15%", 20]]],
+        // The quantity before a name in another case: the cloud knows it, without the network it is not found
+        ["2 куска хлеба 8 злаков", [["Хлеб 8 злаков", 80]]],
+    ]},
+    {title: "Names with numbers", lang: "en", cases: [
+        ["Dr. Pepper", [["Dr pepper", 355]]],
+        ["7up", [["7up", 330]]],
+        ["glass noodles", [["Glass noodles", 200]]],
+        ["half and half", [["Half and half", 30]]],
+        ["five spice chicken", [["Five spice chicken", 250]]],
+        ["300 g five spice chicken", [["Five spice chicken", 300]]],
+        ["2 cans of 7up", [["7up", 660]]],
+        ["7up 330 ml", [["7up", 330]]],
+    ]},
+    {title: "English", lang: "en", cases: [
+        ["2 eggs, toast, coffee", [["Egg", 100], ["Bread", 30], ["Coffee", 240]]],
+        ["two eggs and toast", [["Egg", 100], ["Bread", 30]]],
+        ["oatmeal with banana", [["Oatmeal", 250], ["Banana", 120]]],
+        ["yogurt and an apple", [["Yogurt", 150], ["Apple", 180]]],
+        ["a banana", [["Banana", 120]]],
+        ["half a banana", [["Banana", 60]]],
+        ["12 eggs", [["Egg", 600]]],
+        ["a slice of pizza", [["Pizza", 110]]],
+        ["2 slices of pizza", [["Pizza", 220]]],
+        ["3 slices of bread, 1 tbsp butter", [["Bread", 90], ["Butter", 14]]],
+        ["a cup of coffee", [["Coffee", 240]]],
+        ["two cups of tea", [["Tea", 480]]],
+        ["1 cup of milk", [["Milk", 240]]],
+        ["half a cup of rice", [["Rice", 90]]],
+        ["250 g chicken breast", [["Chicken breast", 250]]],
+        ["chicken breast 250 grams", [["Chicken breast", 250]]],
+        ["200g rice", [["Rice", 200]]],
+        ["500 ml water", [["Water", 500]]],
+        ["half a liter of water", [["Water", 500]]],
+        ["1 tsp honey", [["Honey", 7]]],
+        ["2 tbsp honey", [["Honey", 42]]],
+        ["three bananas two apples", [["Banana", 360], ["Apple", 360]]],
+        ["chicken breast 150 g rice 200 g", [["Chicken breast", 150], ["Rice", 200]]],
+        ["salad 120g, cheese 2 slices", [["Salad", 120], ["Cheese", 40]]],
+        ["a tablespoon of honey", [["Honey", 21]]],
+        ["a glass of orange juice", [["Orange juice", 240]]],
+        ["a couple of eggs", [["Egg", 100]]],
+        ["Pizza, 2 slices", [["Pizza", 220]]],
+        ["eggs x3", [["Egg", 150]]],
+        ["2 burritos", [["Burritos", 200]]],
+    ]},
+];
+
+const bench = async () => {
+    const apps = {ru: await loadApp(), en: await loadApp({lang: "en"})};
+    Object.entries(apps).forEach(([lang, w]) => w.eval(`foods = ${JSON.stringify(BENCH_FOODS[lang])}.map(refFood)`));
+    // Without the network every unresolved fragment gets no answer of the cloud and takes its weak match
+    const parse = (w, text) => w.eval(`(() => {
+        const text = ${JSON.stringify(text)};
+        cloudAnswers.clear();
+        parseMeal(text).filter(isProblem).forEach((item) => cloudAnswers.set(item.fragment, null));
+        return parseMeal(text).map((item) => [item.name, item.grams]);
+    })()`);
+    const show = (items) => items.map(([name, grams]) => `${name} ${grams}`).join(", ");
+    let right = 0;
+    let total = 0;
+    for (const {title, lang, cases} of BENCH) {
+        const misses = cases
+            .map(([text, expected]) => ({text, expected, got: parse(apps[lang], text)}))
+            .filter(({expected, got}) => JSON.stringify(got) !== JSON.stringify(expected));
+        right += cases.length - misses.length;
+        total += cases.length;
+        const li = document.createElement("li");
+        li.className = "bench";
+        li.textContent = `${title}: ${cases.length - misses.length} из ${cases.length}`;
+        misses.forEach(({text, expected, got}) => {
+            const miss = document.createElement("div");
+            miss.className = "miss";
+            miss.textContent = `«${text}»: ожидалось ${show(expected)}, получено ${show(got)}`;
+            li.append(miss);
+        });
+        document.getElementById("misses").append(li);
+    }
+    Object.values(apps).forEach((w) => w.close());
+    document.getElementById("bench").textContent = `Разбор без сети: ${right} из ${total}`;
+};
+
+tests().then(bench).then(() => {
     document.getElementById("summary").textContent =
         failed ? `Не прошло: ${failed} из ${passed + failed}` : `Все тесты прошли: ${passed}`;
     document.getElementById("summary").className = failed ? "fail" : "pass";

@@ -718,29 +718,48 @@ const isConfident = (match) =>
 // The cloud answers even a word being typed ("хинк" → asafoetida, also called "хинг"), so its
 // food must begin with the query ("солянка" → "солянка городская"), begin with its first word and have
 // all the others ("вино 16%" → "вино десертное 16%") or share 0.8 of the words in any order
-// ("вино белое" → "сухое белое вино"); not "apple" → "fanta apple" or "хлеб" → "банановый хлеб"
+// ("вино белое" → "сухое белое вино"); not "apple" → "fanta apple" or "хлеб" → "банановый хлеб".
+// When the cloud read a quantity, the query may also be the food with the words of the quantity
+// ("тарелка супа" → "суп")
 const resemblesQuery = (r, query) => {
     const q = normalizePhrase(query).split(" ");
     return [r.name, ...(r.names || [])].some((n) => {
         const words = normalizePhrase(n).split(" ");
         return n.startsWith(query) || (words[0] === q[0] && q.every((w) => words.includes(w))) ||
-            wordShare(words.join(" "), q.join(" ")) >= 0.8;
+            wordShare(words.join(" "), q.join(" ")) >= 0.8 || (!!r.amount && words.every((w) => q.includes(w)));
     });
 };
 
-// The cloud function finds one food by name: a catalog record with the confidence of the match;
-// null when nothing is found
-const fetchCloudFood = async (name) => {
-    const query = clean(name).toLowerCase();
+// The cloud function finds one food in a piece of text with its quantity ("пол литра молока"): a catalog
+// record with the confidence of the match and the amount it read. The answer is {food, grams}: grams
+// only for a quantity the app does not read ("тарелка супа"); null when nothing is found
+const fetchCloudFood = async (text) => {
+    const query = clean(text).toLowerCase();
+    // The name without the quantity the app reads
+    const parsed = parseQuantity(norm(text));
+    const name = clean(parsed.name).toLowerCase();
     try {
         const res = await fetch(`${CLOUD_FOOD_API_URL[lang]}?query=${encodeURIComponent(query)}`);
         const r = res.ok ? await res.json() : null;
+        if (!r || r.confidence < 0.8) return null;
+        // The words of the query with the number the app read go in a row in the name of the answer, each may
+        // differ by a letter, without the quantity the cloud read: the number is part of the name. «ессентуки 17»,
+        // «7up», «каша 5 злаков» → «многозерновая кашка 5 злаков» are one serving, not 17, 7 or 5, «хлеб 8 злаков
+        // 2 куска» → «хлеб 8 злаков» two pieces; «сыр 4» → «киш 4 сыра» is not
+        const words = r.name.split(" ");
+        const inName = (text) => !parseQuantity(text).guessed &&
+            words.some((_, i) => text.split(" ").every((w, j) => similarity(words[i + j] || "", w) >= 0.8));
+        const whole = r.amount ? withoutAmounts(query).some(([rest]) => inName(rest)) : inName(query);
         // A weak match is another food: "apple" → Fanta Apple
-        if (!r || r.confidence < 0.8 || !resemblesQuery(r, query)) return null;
+        if (!whole && !resemblesQuery(r, name)) return null;
         // A food of the user almost as good as the answer wins
-        if (r.confidence <= (matchFood(query, userFoods())?.confidence || 0) + USER_EDGE) return null;
-        // The query is a synonym, so it finds the food locally from now on
-        return refFood({...r, names: [...(r.names || []), query]});
+        if (r.confidence <= (matchFood(name, userFoods())?.confidence || 0) + USER_EDGE) return null;
+        // Only the cloud read the quantity, or the app took a number of the name for it: the grams of the cloud
+        // are taken, and the name with its words is no synonym
+        const grams = r.amount && (parsed.guessed || whole) ? r.amount.grams : null;
+        // The name is a synonym, so it finds the food locally from now on
+        const food = refFood({...r, names: [...(r.names || []), ...(grams || whole ? [] : [name])]});
+        return {food, grams: grams || (whole ? toGrams(1, "pc", food) : null), whole};
     } catch {
         return null;
     }
@@ -788,7 +807,7 @@ const loadStarterFoods = async () => {
 const unitOf = (word) => {
     const w = word.toLowerCase().replace(/ё/g, "е").replace(/\.$/, "");
     if (/^(г|гр|грамм|грамма|граммов|g|gr|gram|grams)$/.test(w)) return "g";
-    if (/^(кг|kg|килограмм|килограмма|килограммов)$/.test(w)) return "kg";
+    if (/^(кг|kg|кило|килограмм|килограмма|килограммов)$/.test(w)) return "kg";
     if (/^(мл|ml|миллилитр|миллилитра|миллилитров)$/.test(w)) return "ml";
     if (/^(л|l|литр|литра|литров|liter|liters|litre|litres)$/.test(w)) return "l";
     if (/^(шт|штук|штука|штуки|штучки|pc|pcs|piece|pieces)$/.test(w)) return "pc";
@@ -797,9 +816,9 @@ const unitOf = (word) => {
             w,
         )
     ) return "pc";
-    if (/^(чл|tsp)$/.test(w)) return "tsp";
-    if (/^(стл|tbsp)$/.test(w) || /^лож/.test(w)) return "tbsp";
-    if (/^(стакан|стакана|стаканов|стаканчик|кружка|чашка|cup|cups)$/.test(w)) return "cup";
+    if (/^(чл|tsp|teaspoon|teaspoons)$/.test(w)) return "tsp";
+    if (/^(стл|tbsp|tablespoon|tablespoons)$/.test(w) || /^лож/.test(w)) return "tbsp";
+    if (/^(стакан|стакана|стаканов|стаканчик|кружка|чашка|cup|cups|glass|glasses)$/.test(w)) return "cup";
     if (/^(порция|порции|порций|порцию|serving|servings)$/.test(w)) return "serving";
     return null;
 };
@@ -826,26 +845,142 @@ const toGrams = (count, unit, food) => {
     return Math.max(1, Math.round(count * k));
 };
 
-const splitFragments = (text) =>
+// Number words and spoons in the form parseQuantity reads: «полтора стакана» → «1.5 стакана», «двести
+// пятьдесят» → «250», «полкило» → «0.5 кило», «чайная ложка» → «чл»; «на пару» is steamed, not two.
+// The English fillers go: «half a banana», «a couple of eggs»; a percent sticks to its number: «молоко 3,2 %»
+const normalizeAmounts = (text) => {
+    const words = [];
     text
-        .split(/[;\n]|(?<!\d),|,(?!\d)/)
-        .map(norm)
-        .filter(Boolean)
-        // «гречневая каша с молоком» stays whole when it is a known food
-        .flatMap((part) =>
-            isConfident(matchFood(clean(parseQuantity(part).name)))
-                ? [part]
-                : part.split(/\s+(?:и|с|со|and|with)\s+|\s*\+\s*/i),
-        )
-        .map(norm)
-        .filter(Boolean);
-
-const parseQuantity = (fragment) => {
-    let text = fragment
+        .replace(/\s+%/g, "%")
         .replace(/(^|\s)ч\.\s?л\.?/gi, "$1 чл ")
         .replace(/(^|\s)ст\.\s?л\.?/gi, "$1 стл ")
         .replace(/чайн\S*\s+лож\S*/gi, " чл ")
-        .replace(/столов\S*\s+лож\S*/gi, " стл ");
+        .replace(/столов\S*\s+лож\S*/gi, " стл ")
+        .replace(/(^|\s)(?:a|an|of)(?=\s|$)/gi, " ")
+        .trim()
+        .split(/\s+/)
+        .forEach((word) => {
+            const half = word.match(/^пол-?(\S+)/);
+            const n = words.at(-1) === "на" ? undefined : numberWords[word];
+            if (half && unitOf(half[1])) words.push(0.5, half[1]);
+            else if (n === undefined) words.push(word);
+            else if (typeof words.at(-1) === "number") words.push(words.pop() + n);
+            else words.push(n);
+        });
+    return words.join(" ");
+};
+
+// A number with or without its unit: «200», «0,5», «200г»
+const isAmount = (word) => {
+    const m = word.match(/^\d+(?:[.,]\d+)?([a-zа-я]*)\.?$/);
+    return !!m && (!m[1] || !!unitOf(m[1]));
+};
+
+const CONNECTORS = ["и", "с", "со", "and", "with", "+"];
+
+// The end of the quantity at i: its number and the units after it
+const amountEnd = (words, i) => {
+    let end = i + 1;
+    while (end < words.length && unitOf(words[end])) end++;
+    return end;
+};
+
+// The text without one of its quantities, and that quantity: «хлеб 8 злаков 2 куска» → [«хлеб злаков 2 куска»,
+// «8»], [«хлеб 8 злаков», «2 куска»]
+const withoutAmounts = (text) => {
+    const words = text.split(" ");
+    return words.flatMap((w, i) => {
+        if (!isAmount(w)) return [];
+        const end = amountEnd(words, i);
+        return [[[...words.slice(0, i), ...words.slice(end)].join(" "), words.slice(i, end).join(" ")]];
+    });
+};
+
+// A quantity starts or ends a food without a comma: «5 яблок 2 яйца», «яйцо 1 шт молоко 200 мл». When the
+// text ends with a quantity, quantities follow their foods; otherwise a quantity begins the next food,
+// unless another quantity, «и» or the end follows it: «гречка 200 г 2 яйца», «гречка 200 г и котлета»
+const splitByAmounts = (part) => {
+    const words = part.split(" ");
+    const isName = (w) => !isAmount(w) && !unitOf(w) && !CONNECTORS.includes(w);
+    const tail = words.filter((w) => !unitOf(w)).at(-1);
+    const suffix = !!tail && isAmount(tail);
+    const pieces = [];
+    let piece = [];
+    for (let i = 0; i < words.length;) {
+        if (!isAmount(words[i]) || !piece.some(isName)) {
+            piece.push(words[i++]);
+            continue;
+        }
+        const end = amountEnd(words, i);
+        const next = words[end];
+        if (suffix || !next || isAmount(next) || CONNECTORS.includes(next)) {
+            pieces.push([...piece, ...words.slice(i, end)]);
+            piece = [];
+        } else {
+            pieces.push(piece);
+            piece = words.slice(i, end);
+        }
+        i = end;
+    }
+    pieces.push(piece);
+    // «5 яблок и | 2 яйца»: the connector between them goes
+    return pieces.map((p) => p.filter((w, i) => !CONNECTORS.includes(w) || (i > 0 && i < p.length - 1)).join(" "));
+};
+
+// The names of a food in the form of a parsed text: «пицца четыре сыра» → «пицца 4 сыра»
+const namesCache = new WeakMap();
+const parsedNames = (f) => {
+    if (!namesCache.has(f))
+        namesCache.set(f, [f.ru, f.en, ...f.aliases].filter(Boolean).map((n) => clean(normalizeAmounts(norm(n)))));
+    return namesCache.get(f);
+};
+
+// A food named with a number or a unit, so they are no quantity: «хлеб 8 злаков», «пицца четыре сыра», «7up»,
+// «glass noodles». Only a text with a digit or a unit is looked up, and only by the exact name
+const namedFood = (text) => {
+    const key = clean(text);
+    return /\d/.test(key) || key.split(" ").some(unitOf)
+        ? getActiveFoods().find((f) => parsedNames(f).includes(key))
+        : null;
+};
+
+// The food named with a number and the quantity before or after the name: «хлеб 8 злаков» → no quantity,
+// «хлеб 8 злаков 2 куска» → «2 куска», «2 slices 5 grain bread» → «2 slices»
+const findNamed = (text) => {
+    const food = namedFood(text);
+    if (food) return {food, quantity: ""};
+    for (const [rest, quantity] of withoutAmounts(clean(text))) {
+        const food = namedFood(rest);
+        if (food) return {food, quantity};
+    }
+    return null;
+};
+
+// Parts of the text: by semicolons, new lines, commas not between digits and the end of a sentence («Гречка
+// 150 г. Кофе»: a period before a capital letter, but not after an abbreviation: «Dr. Pepper»)
+const splitParts = (text) =>
+    text
+        .split(/[;\n]|(?<!\d),|,(?!\d)|(?<!(?:^|\s)\p{Lu}\p{Ll}?)\.\s+(?=\p{Lu})/u)
+        .map((part) => normalizeAmounts(norm(part)))
+        .filter(Boolean);
+
+// Pieces of the text: parts split by quantities, unless a part is a food whole: locally or by the answer of
+// the cloud, whose name has its number («пицца 4 сыра», «хлеб 8 злаков 2 куска»)
+const splitPieces = (text) =>
+    splitParts(text)
+        .flatMap((part) => (findNamed(part) || cloudAnswers.get(part)?.whole ? [part] : splitByAmounts(part)))
+        .filter(Boolean);
+
+// «и», «с» split a piece unless it is a food whole: locally or by the answer of the cloud («хлеб с маслом»)
+const splitJoined = (piece) =>
+    findNamed(piece) || isConfident(matchFood(clean(parseQuantity(piece).name))) || cloudAnswers.get(piece)
+        ? [piece]
+        : piece.split(/\s+(?:и|с|со|and|with)\s+|\s*\+\s*/i).map(norm).filter(Boolean);
+
+const splitFragments = (text) => splitPieces(text).flatMap(splitJoined);
+
+const parseQuantity = (fragment) => {
+    let text = normalizeAmounts(fragment);
 
     // A whole number not followed by %: «молоко 3.2%» is a kind of milk, not 3.2 pieces
     const number = text.match(/(\d+(?:[.,]\d+)?)(?![.,]?\d|\s*%)\s*([a-zа-я]+\.?)?/i);
@@ -870,7 +1005,8 @@ const parseQuantity = (fragment) => {
         words.splice(i, 1);
         return {count: 1, unit, name: words.join(" ")};
     }
-    return {count: 1, unit: "pc", name: text};
+    // No quantity: one piece is a guess
+    return {count: 1, unit: "pc", name: text, guessed: true};
 };
 
 // Unresolved items have no food
@@ -901,12 +1037,20 @@ const makeItem = (food, grams) => ({
 // Items keep the fragment they came from, so parsing again keeps the items the user changed
 const parseMeal = (text) =>
     splitFragments(text).map((fragment) => {
-        const {count, unit, name} = parseQuantity(fragment);
+        // A food named with its numbers is found by its own name, with the quantity besides them: «хлеб 8 злаков»
+        // is one serving, «хлеб 8 злаков 2 куска» two pieces
+        const named = findNamed(fragment);
+        const {count, unit, name} = named
+            ? {...parseQuantity(named.quantity), name: named.food[lang]}
+            : parseQuantity(fragment);
         const query = clean(name);
         const match = matchFood(query);
-        // A weak match waits for the cloud, which may know the food (loadCloudItems)
-        const food = match && (isConfident(match) || cloudMisses.has(query)) ? match.food : null;
-        const grams = toGrams(count, unit, food);
+        // A weak match waits for the cloud, which may know the food (loadCloudItems); without its food
+        // (null) the weak match is taken
+        const answer = cloudAnswers.get(fragment);
+        const food = answer ? answer.food : match && (isConfident(match) || answer === null) ? match.food : null;
+        // The grams of the cloud for a quantity the app does not read: «тарелка супа»
+        const grams = answer?.grams || toGrams(count, unit, food);
         const item = food
             ? makeItem(food, grams)
             : {
@@ -1882,8 +2026,8 @@ let meal = null;
 let mealTags = new Set();
 let typeTouched = false;
 let cloudMealNames = "";
-// Names the cloud does not know: they take their weak local match
-const cloudMisses = new Set();
+// Answers of the cloud by piece of text: {food, grams}, or null when it gave no new food
+const cloudAnswers = new Map();
 
 const autoType = (eaten) => {
     const h = new Date(eaten).getHours();
@@ -1909,7 +2053,7 @@ const newMeal = () => {
 
 const openMeal = (m, isNew) => {
     cloudMealNames = "";
-    cloudMisses.clear();
+    cloudAnswers.clear();
     meal = m;
     mealTags = new Set(meal.tags);
     typeTouched = !isNew;
@@ -1997,25 +2141,31 @@ const applyParse = () => {
     loadCloudItems();
 };
 
-// Unresolved items: without a local match or with a weak one; the answer is applied by parsing
-// again, which keeps the items the user has changed
+// The cloud is asked for unresolved items (without a local match or with a weak one) and for pieces split
+// by «и», «с» («хлеб с маслом» may be one food); the answers are applied by parsing again, which keeps the
+// items the user has changed
 const loadCloudItems = async () => {
-    const names = [...new Set(
-        meal.items
-            .filter(isProblem)
-            .map((item) => item.name.toLowerCase())
-            .filter((name) => name && !cloudMisses.has(name)),
-    )];
-    if (!names.length) return;
+    const joined = splitPieces(mealText.value).filter((piece) => splitJoined(piece).length > 1);
+    // A part split by quantities is asked whole too: the cloud may know the name with its number
+    const split = splitParts(mealText.value).filter((part) => splitPieces(part).length > 1);
+    const queries = [...new Set([...meal.items.filter(isProblem).map((item) => item.fragment), ...joined, ...split])]
+        .filter((q) => q && !cloudAnswers.has(q));
+    if (!queries.length) return;
 
-    const key = names.join(",");
+    const key = queries.join(",");
     if (cloudMealNames === key) return;
     cloudMealNames = key;
 
-    const found = await Promise.all(names.map(fetchCloudFood));
+    const answers = await Promise.all(queries.map(fetchCloudFood));
     if (!meal) return;
-    // Without a new food (none found or a duplicate of a local one) the weak match is used
-    names.forEach((name, i) => (found[i] && mergeCloudFood(found[i])) || cloudMisses.add(name));
+    // The food of the user or of the session with the id of the answer takes its place, with the grams of the cloud
+    // («тарелка борща» → the starter борщ); without a food (none found, no network, another food of the same name) null
+    queries.forEach((q, i) => {
+        const answer = answers[i];
+        const food = answer &&
+            (mergeCloudFood(answer.food) ? answer.food : getActiveFoods().find((f) => f.id === answer.food.id));
+        cloudAnswers.set(q, food ? {food, grams: answer.grams, whole: answer.whole} : null);
+    });
     applyParse();
 };
 
@@ -2388,12 +2538,12 @@ const renderSearchResults = () => {
     const key = `${searchTab}:${query}`;
     if (cloudSearchKey === key) return;
     cloudSearchKey = key;
-    fetchCloudFood(query).then((food) => {
+    fetchCloudFood(query).then((answer) => {
         if (
             searchInput.value.trim() !== query ||
             !searchSheet.classList.contains("open")
         ) return;
-        if (food && mergeCloudFood(food)) renderSearchResults();
+        if (answer && mergeCloudFood(answer.food)) renderSearchResults();
     });
 };
 
@@ -3030,7 +3180,7 @@ const dishHasOnlyName = () =>
 
 const suggestFood = async (name) => {
     const match = matchFood(name, userFoods());
-    return isConfident(match) ? match.food : fetchCloudFood(name);
+    return isConfident(match) ? match.food : (await fetchCloudFood(name))?.food;
 };
 
 const suggestLater = debounce(async () => {
