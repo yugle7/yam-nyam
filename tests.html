@@ -448,7 +448,15 @@ const tests = async () => {
     const withFoods = storageOf(first);
     first.close();
     const breakfast = [{foodId: 3216, grams: 150}, {foodId: 1002, grams: 200}];
-    await group("Подсказка вчерашнего приёма", {storage: {...withFoods, meals: [storedMeal(-1, 8, 1, breakfast, ["дома"]),
+    await group("Теги с заглавной буквы", {storage: {...withFoods, meals: [storedMeal(0, 8, 1, breakfast, ["Дома", "Перед экраном"])]}},
+        (w, run) => {
+            check("в приёмах дня — через запятую", w.document.querySelector("#day-meals .tags").textContent, "Дома, Перед экраном");
+            check("теги по умолчанию", run(`tags.slice(0, 2)`), ["Дома", "Кафе"]);
+            run(`openTagEditor(); tagInput.value = " после работы "; createTagButton.click(); applyTagEditor()`);
+            check("новый тег — с заглавной", run(`tags.at(-1)`), "После работы");
+        });
+
+    await group("Подсказка вчерашнего приёма", {storage: {...withFoods, meals: [storedMeal(-1, 8, 1, breakfast, ["Дома"]),
         storedMeal(-1, 13, 2, [{foodId: 1009, grams: 180}])]}}, async (w, run) => {
         const same = w.document.getElementById("meal-same");
         const morning = `openMeal({...newMeal(), eaten: ${storedMeal(0, 8).eaten}, key: ${storedMeal(0, 8).key}, type: 1}, true)`;
@@ -459,7 +467,7 @@ const tests = async () => {
         run(morning);
         same.click();
         check("нажатие — те же блюда и вес", run(`meal.items.map(({foodId, grams}) => [foodId, grams])`), [[3216, 150], [1002, 200]]);
-        check("и теги", run(`[...mealTags]`), ["дома"]);
+        check("и теги", run(`[...mealTags]`), ["Дома"]);
         check("позиции скрывают подсказку", same.classList.contains("hidden"), true);
 
         run(`openMeal(structuredClone(meals[1]), false)`);

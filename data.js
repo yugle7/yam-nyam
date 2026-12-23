@@ -82,14 +82,14 @@ window.TRANSLATIONS = {
         tagActions: "Нажмите на тег, чтобы изменить или удалить его",
         // Where and how the meal was eaten: the app cannot tell it from the foods
         defaultTags: [
-            "дома",
-            "кафе",
-            "доставка",
-            "в гостях",
-            "на ходу",
-            "перед экраном",
-            "стресс",
-            "после тренировки",
+            "Дома",
+            "Кафе",
+            "Доставка",
+            "В гостях",
+            "На ходу",
+            "Перед экраном",
+            "Стресс",
+            "После тренировки",
         ],
 
         /* --- Product / recipe --- */
@@ -686,14 +686,14 @@ window.TRANSLATIONS = {
         add: "Add",
         tagActions: "Tap a tag to edit or delete it",
         defaultTags: [
-            "home",
-            "eating out",
-            "delivery",
-            "visiting",
-            "on the go",
-            "screen time",
-            "stress",
-            "after workout",
+            "Home",
+            "Eating out",
+            "Delivery",
+            "Visiting",
+            "On the go",
+            "Screen time",
+            "Stress",
+            "After workout",
         ],
 
         /* --- Product / recipe --- */

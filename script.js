@@ -1706,11 +1706,10 @@ calendar.addEventListener("pointercancel", stopDragging);
 const mealHtml = (m) => {
     const s = sumItems(m.items);
     const names = m.items.map((i) => clean(i.name)).join(", ");
-    const tagHtml = m.tags
-        .map((t) => `<span class="small help">${clean(t)}</span>`)
-        .join("");
+    // «Дома, Перед экраном»
+    const tagText = m.tags.map((t) => clean(t)).join(", ");
     return `<button class="meal" data-created="${m.created}">
-        ${tagHtml ? `<div class="tags">${tagHtml}</div>` : ""}
+        ${tagText ? `<div class="tags accent">${tagText}</div>` : ""}
         <div class="row gap-10">
             <span class="time mono">${getTimeText(m.eaten)}</span>
             <span class="type small help">${S.mealTypes[m.type]}</span>
@@ -2613,7 +2612,8 @@ applyTags.onclick = applyTagEditor;
 
 createTagButton.onclick = (e) => {
     e.preventDefault();
-    const tag = tagInput.value.trim();
+    // A tag begins with a capital letter, like the default ones: «После работы»
+    const tag = capitalize(tagInput.value.trim());
     if (!tag || [...tagActions.children].some(q => q.dataset.tag === tag))
         return;
 
@@ -4522,7 +4522,7 @@ const renderStats = () => {
     renderLine("health-chart", buckets, [
         {values: field("health"), color: "--green", label: S.healthScore, fill: 0.25},
     ], {normal: {value: averageHealth, label: S.average}});
-    setChartValue("health-chart", averageHealth == null ? "" : fmt(averageHealth));
+    setChartValue("health-chart", averageHealth == null ? "" : `${fmt(averageHealth)} %`);
 
     /* Nutrients, % of the goal */
     const nutrientSeries = NUTRIENT_CHARTS.map((k) => ({

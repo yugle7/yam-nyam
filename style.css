@@ -931,10 +931,9 @@ nav > div > button {
     line-height: 1.2;
 }
 
-.tags {
-    display: flex;
-    flex-wrap: wrap;
-    column-gap: 10px;
+/* The tags of the meal in tiny accent letters */
+.meal .tags {
+    font-size: 10px;
 }
 
 /* ==========================================================================

@@ -519,7 +519,9 @@ Blocks:
 
 Cancel discards the draft. Delete uses confirmation.
 
-Tags: global strings; food tags can auto-add to the meal. Default tags (`S.defaultTags`, until the
+Tags: global strings, each begins with a capital letter: the default ones are written so, and a new tag is
+capitalized when created in the tag editor («после работы» → «После работы»), so tags are shown as stored
+everywhere. Food tags can auto-add to the meal. Default tags (`S.defaultTags`, until the
 user edits the list) describe what the foods cannot tell: place (home, eating out, delivery,
 visiting) and circumstances (on the go, screen time, stress, after workout); sugar and alcohol are
 not tags, the nutrients and the health score show them. Note max 280 chars and auto-opens when
@@ -633,7 +635,8 @@ Day view:
   padding;
 - rings for weight/steps/sleep/water; click opens log editor; for a day without its own steps, sleep or water
   the editor starts from the day before (`openLogSheet`), and only the check writes it into the day;
-- meal cards show time, type, tags, names, calories, health bar; the names wrap onto more lines (line height 1)
+- meal cards show time, type, tags, names, calories, health bar; tags in one line of 10px accent letters,
+  comma-separated: «Дома, Перед экраном»; the names wrap onto more lines (line height 1)
   instead of an ellipsis;
 - meal click opens an editing clone;
 - `#day-micro` in sections: allergens (the day's foods that have any, each name once in grey, in one
@@ -661,7 +664,7 @@ Periods: day, week (default), month; previous/next range; period change resets t
 | `meal-type-chart` | Stacked bars: calories by meal type |
 | `tags-chart` | All meals and each tag by calories per meal, health score or meal count (`tag-mode`) |
 | `water-chart` | Water bars vs target |
-| `health-chart` | Health score and average |
+| `health-chart` | Health score and average; the average in the title with %: «70 %» |
 | `nutrient-chart` | Fiber/sugar/salt/satFat as % of goal, 100% goal line |
 | `weight-chart` | Weigh-ins (faint dots in the trend color, a thin stem to the trend shows the deviation), trend, calorie forecast (gray), weight change over the range next to the title |
 | `sleep-chart` | Sleep bars vs target |
