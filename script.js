@@ -211,6 +211,10 @@ let meals = [];
 let foods = [];
 // Cloud foods found in this session: they enter foods once used (keepFoods)
 let cloudFoods = [];
+// The phrases of brands, cooking methods and equipment of the language, in the form of normalizePhrase
+let phrases = {};
+// The words of the brands: they match only the same word, as in the cloud («milka» is no typo of «milk»)
+let brandWords = new Set();
 let tags = [];
 
 let favorites = [];
@@ -537,9 +541,14 @@ const CATALOG_PATHS = {
     iodine: ["minerals.i"],
     servingGrams: ["sizes.middle", "sizes.medium", "sizes.plate"],
     pieceGrams: ["sizes.piece"],
+    sliceGrams: ["sizes.slice"],
     tspGrams: ["sizes.tsp"],
     tbspGrams: ["sizes.tbsp"],
     cupGrams: ["sizes.cup"], // 240 ml
+    // The sizes of the cloud for its units: a plate, else the serving; a pack, else the large size
+    plateGrams: ["sizes.plate"],
+    packGrams: ["sizes.pack", "sizes.large"],
+    handfulGrams: ["sizes.handful"],
 };
 
 // Catalog record (starter set or cloud) → Food. Missing values count as 0.
@@ -563,9 +572,13 @@ const refFood = (r) => {
         yieldGrams: null,
         servingGrams: value("servingGrams") || DEFAULT_SERVING,
         pieceGrams: value("pieceGrams") || null,
+        sliceGrams: value("sliceGrams") || null,
         tspGrams: value("tspGrams") || null,
         tbspGrams: value("tbspGrams") || null,
         cupGrams: value("cupGrams") || null,
+        plateGrams: value("plateGrams") || null,
+        packGrams: value("packGrams") || null,
+        handfulGrams: value("handfulGrams") || null,
         // Grams in a millilitre: the cup first, the catalog's spoons are uneven (milk: 1.2 by a spoon)
         density: value("cupGrams") / 240 || value("tbspGrams") / 15 || value("tspGrams") / 5 || 1,
         healthScore: computeHealth(nutrition, micro),
@@ -582,6 +595,7 @@ const refFood = (r) => {
 
 const normalizeWord = (w) => {
     w = w.toLowerCase().replace(/ё/g, "е");
+    w = wordForms[w] || w;
 
     if (/[а-я]/.test(w)) {
         for (const e of ruEndings) {
@@ -595,76 +609,129 @@ const normalizeWord = (w) => {
     return w;
 };
 
+// A fraction is one word, as in the cloud: «кефир 2,5%» → «кефир 2.5», not like «кефир 2%»
 const normalizePhrase = s => s
     .toLowerCase()
     .replace(/ё/g, "е")
-    .replace(/[^a-zа-я0-9\s-]/g, " ")
+    .replace(/(\d),(?=\d)/g, "$1.")
+    .replace(/[^a-zа-я0-9.\s-]|\.(?!\d)/g, " ")
     .trim()
     .split(/[\s-]+/)
     .filter(Boolean)
     .map(normalizeWord)
     .join(" ");
 
-const levenshtein = (a, b) => {
-    if (a.length < b.length) [a, b] = [b, a];
-    let prev = Array.from({length: b.length + 1}, (_, i) => i);
-
-    for (let i = 1; i <= a.length; i++) {
-        const cur = [i];
-        for (let j = 1; j <= b.length; j++)
-            cur[j] = Math.min(
-                prev[j] + 1,
-                cur[j - 1] + 1,
-                prev[j - 1] + (a[i - 1] !== b[j - 1]),
-            );
+// The number of letters of both words in the same order: «греч» and «гречк» - 4
+const commonLetters = (a, b) => {
+    let prev = Array(b.length + 1).fill(0);
+    for (const x of a) {
+        const cur = [0];
+        for (let j = 0; j < b.length; j++) cur.push(x === b[j] ? prev[j] + 1 : Math.max(prev[j + 1], cur[j]));
         prev = cur;
     }
     return prev[b.length];
 };
 
-const similarity = (a, b) =>
-    a === b ? 1 : 1 - levenshtein(a, b) / Math.max(a.length, b.length, 1);
-
-// Share of the words of both phrases that match, in any order; a similar word counts in part
-const wordShare = (a, b) => {
-    const aWords = a.split(" ");
-    const bWords = b.split(" ");
-    const pairs = [];
-
-    for (let i = 0; i < aWords.length; i++)
-        for (let j = 0; j < bWords.length; j++)
-            pairs.push([similarity(aWords[i], bWords[j]), i, j]);
-
-    pairs.sort((a, b) => b[0] - a[0]);
-
-    const usedA = new Set();
-    const usedB = new Set();
-    let total = 0;
-
-    for (const [s, i, j] of pairs) {
-        if (usedA.has(i) || usedB.has(j)) continue;
-        total += s;
-        usedA.add(i);
-        usedB.add(j);
-    }
-
-    return (2 * total) / (aWords.length + bWords.length);
+// Similarity of words, as in the cloud (the ratio of rapidfuzz): 1 for the same, from 0.8 for a typo or another ending
+// with the same first letter («кофэ» and «коф»), else 0 («суш» and «суп», a word of a brand)
+const similarity = (a, b) => {
+    const typo = a[0] === b[0] && !brandWords.has(a) && !brandWords.has(b);
+    const s = a === b ? 1 : typo ? (2 * commonLetters(a, b)) / (a.length + b.length) : 0;
+    return s >= 0.8 ? s : 0;
 };
 
-const phraseSimilarity = (a, b) => (a === b ? 1 : 0.9 * wordShare(a, b) + 0.1 * similarity(a, b));
+// Foods are scored as the cloud search scores them (search.py of the catalog), only every food, without selecting
+// candidates. A query is parsed into its brand, cooking method and equipment (phrases of S.brandPhrases, S.cookPhrases,
+// S.equipmentPhrases) and its name, the other words; the confidence of a food is the similarity of the names times the
+// factors of the brand, cooking method and equipment, for the best parse. The factors when they differ: the food has
+// another one / the food has none / the query has none. The food without the equipment of the query is 0.8: the cloud
+// gives 0.95 when the cooking methods of the food are usual for the equipment, the app does not know them
+const BRAND_FACTORS = [0.3, 0.5, 0.95];
+const COOK_FACTORS = [0.5, 0.7, 0.98];
+const EQUIPMENT_FACTORS = [0.8, 0.8, 0.99];
+// The food has the same general method (cookPreps): «жаренное на масле» for «жареное»; the query has none, and the
+// food is fresh or raw: «помидор» → fresh, not fried
+const COOK_PREP = 0.85;
+const COOK_PLAIN = 0.99;
+// A synonym matches a little worse than the name; a query of a brand only («кока кола») resembles any name this much
+const ALTERNATIVE_NAME = 0.96;
+const EMPTY_NAME = 0.5;
 
-const keysCache = new WeakMap();
+// The phrases of a table in the words, the words of a phrase in a row: [[first, end, key]]
+const findPhrases = (words, table) =>
+    words.flatMap((_, i) => words.slice(i).map((__, n) => [i, i + n + 1, table[words.slice(i, i + n + 1).join(" ")]]))
+        .filter(([, , key]) => key);
 
-const foodKeys = (f) => {
-    let keys = keysCache.get(f);
-    if (!keys) {
-        keys = [...new Set([f.ru, f.en, ...f.aliases].map(normalizePhrase).filter(Boolean))];
-        keysCache.set(f, keys);
+const outside = (words, spans) => words.filter((_, i) => !spans.some(([first, end]) => i >= first && i < end));
+
+// The words of a name without function words and repeats; a negation or a purpose stays with the next word: «кофе без
+// сахара» → кофе, без сахар
+const nameWords = (words) => {
+    const name = [];
+    let attached = "";
+    for (const w of words) {
+        if (S.attachedWords.includes(w)) attached = `${w} `;
+        else if (!S.functionWords.includes(w)) {
+            name.push(attached + w);
+            attached = "";
+        }
     }
-    return keys;
+    return [...new Set(name)];
 };
 
-const matchScore = (food, query) => Math.max(0, ...foodKeys(food).map((key) => phraseSimilarity(key, query)));
+// Parses of a query: each combination of its brand, cooking method and equipment, or none of them, their words apart;
+// the other words are the name. «курица гриль» → {name: [куриц], equipment: grill} and {name: [куриц, грил]}
+const parseQuery = (text) => {
+    const words = normalizePhrase(text).split(" ");
+    const [brands, cooks, equipment] = ["brand", "cook", "equipment"].map((k) => [[0, 0, ""], ...findPhrases(words, phrases[k])]);
+    return brands.flatMap((b) => cooks.flatMap((c) => equipment.map((e) => [b, c, e])))
+        .filter((spans) => spans.every(([first, end], i) => spans.slice(i + 1).every(([f, e]) => end <= f || e <= first)))
+        .map(([b, c, e]) => ({name: nameWords(outside(words, [b, c, e])), brand: b[2], cook: c[2], equipment: e[2]}))
+        // Function words only are no food: «в» of «кофе 3 в 1»
+        .filter((p) => p.name.length || p.brand || p.cook || p.equipment);
+};
+
+// The names of a food as words with their weight: all, and without the words of its own brand, cooking methods and
+// equipment: «жареная куриная грудка» with fried → [жарен, курин, грудк], [курин, грудк]
+const wordsCache = new WeakMap();
+const foodWords = (f) => {
+    if (!wordsCache.has(f))
+        wordsCache.set(f, [[f[lang], 1], ...f.aliases.map((a) => [a, ALTERNATIVE_NAME])].flatMap(([text, weight]) => {
+            const words = normalizePhrase(text).split(" ");
+            const own = [["brand", [f.brand]], ["cook", f.cooks], ["equipment", f.equipment]]
+                .flatMap(([k, keys]) => findPhrases(words, phrases[k]).filter(([, , key]) => keys.includes(key)));
+            return [[nameWords(words), weight], [nameWords(outside(words, own)), weight]];
+        }));
+    return wordsCache.get(f);
+};
+
+// F-measure of the words of the query and of a name: a missing word of the query is worse than an extra word of the
+// food (recall weighs twice as much)
+const nameSimilarity = (query, name) => {
+    if (!query.length) return name.length ? EMPTY_NAME : 1;
+    if (!name.length) return 0;
+    const share = (a, b) => a.reduce((sum, x) => sum + Math.max(...b.map((y) => similarity(x, y))), 0) / a.length;
+    const recall = share(query, name);
+    const precision = share(name, query);
+    return recall && (5 * precision * recall) / (4 * precision + recall);
+};
+
+// The factor of a brand or equipment of the query for the ones of the food
+const keyFactor = (key, keys, [other, missing, extra]) =>
+    key ? (keys.includes(key) ? 1 : keys.length ? other : missing) : keys.length ? extra : 1;
+
+const cookFactor = (cook, cooks) => {
+    if (cook && !cooks.includes(cook) && cooks.some((c) => cookPreps[c] === cookPreps[cook])) return COOK_PREP;
+    if (!cook && cooks.length && cooks.every((c) => c === "fresh" || c === "raw")) return COOK_PLAIN;
+    return keyFactor(cook, cooks, COOK_FACTORS);
+};
+
+// The confidence of a food for the parses of a query
+const scoreFood = (parses, f) => Math.max(...parses.map((p) => {
+    const name = Math.max(...foodWords(f).map(([words, weight]) => weight * nameSimilarity(p.name, words)));
+    return name * keyFactor(p.brand, f.brand ? [f.brand] : [], BRAND_FACTORS) * cookFactor(p.cook, f.cooks) *
+        keyFactor(p.equipment, f.equipment, EQUIPMENT_FACTORS);
+}));
 
 let foodsCounter;
 
@@ -695,10 +762,10 @@ const compareFoodMatches = (a, b) => {
 };
 
 const rankFoods = (query, activeFoods = getActiveFoods()) => {
-    query = normalizePhrase(query);
-    if (!query) return [];
+    if (!normalizePhrase(query)) return [];
+    const parses = parseQuery(query);
     return activeFoods
-        .map((food) => ({food, confidence: matchScore(food, query)}))
+        .map((food) => ({food, confidence: scoreFood(parses, food)}))
         .filter((m) => m.confidence >= 0.5)
         .sort(compareFoodMatches);
 };
@@ -706,34 +773,31 @@ const rankFoods = (query, activeFoods = getActiveFoods()) => {
 const matchFood = (text, activeFoods) => rankFoods(text, activeFoods)[0];
 
 // A match taken as the food itself. Below it, the food may be another one with almost the same
-// words ("гречневая каша на молоке" → "рисовая каша на молоке", 0.81), so the cloud is asked
+// words ("хлеб" → "банановый хлеб", 0.83), so the cloud is asked
 const CONFIDENT_MATCH = 0.9;
 // The edge of the foods of the user over the cloud: one is taken from 0.85, and a cloud answer must be
 // surer than the best of them by more than this
 const USER_EDGE = 0.05;
 
+// A cloud answer is taken from this confidence, the bar of the cloud itself: a weak one is another food
+const CLOUD_MATCH = 0.8;
+// A weak match is taken from this confidence when the cloud has no food for it or there is no network; below it the
+// food stays unknown rather than another one («куриный бульон» → куриное яйцо, 0.5)
+const WEAK_MATCH = 0.6;
+// A piece joined by «и», «с» is one food from this confidence of the app or of the cloud: a name without other words
+// («хлеб с маслом» → бутерброд с маслом, 0.96; «вареники с картошкой» of Ашан, 0.95 of the app) or a typo the cloud
+// knows («чаек с лимоном» → чай с лимоном, 0.98 of the cloud); not «гречка и котлета» → котлеты из гречки с авокадо
+// (0.91 of the app, 0.9 of the cloud)
+const JOINED_MATCH = 0.95;
+
 const isConfident = (match) =>
     !!match && match.confidence >= CONFIDENT_MATCH - (cloudFoods.includes(match.food) ? 0 : USER_EDGE);
 
-// The cloud answers even a word being typed ("хинк" → asafoetida, also called "хинг"), so its
-// food must begin with the query ("солянка" → "солянка городская"), begin with its first word and have
-// all the others ("вино 16%" → "вино десертное 16%") or share 0.8 of the words in any order
-// ("вино белое" → "сухое белое вино"); not "apple" → "fanta apple" or "хлеб" → "банановый хлеб".
-// When the cloud read a quantity, the query may also be the food with the words of the quantity
-// ("тарелка супа" → "суп")
-const resemblesQuery = (r, query) => {
-    const q = normalizePhrase(query).split(" ");
-    return [r.name, ...(r.names || [])].some((n) => {
-        const words = normalizePhrase(n).split(" ");
-        return n.startsWith(query) || (words[0] === q[0] && q.every((w) => words.includes(w))) ||
-            wordShare(words.join(" "), q.join(" ")) >= 0.8 || (!!r.amount && words.every((w) => q.includes(w)));
-    });
-};
-
 // The cloud function finds one food in a piece of text with its quantity ("пол литра молока"): a catalog
 // record with the confidence of the match and the amount it read. The answer is {food, grams}: grams
-// only for a quantity the app does not read ("тарелка супа"); null when nothing is found
-const fetchCloudFood = async (text) => {
+// only for a quantity the app does not read ("тарелка супа"); null when nothing is found. A piece joined by «и», «с»
+// (joined) may be several foods
+const fetchCloudFood = async (text, joined) => {
     const query = clean(text).toLowerCase();
     // The name without the quantity the app reads
     const parsed = parseQuantity(norm(text));
@@ -741,7 +805,7 @@ const fetchCloudFood = async (text) => {
     try {
         const res = await fetch(`${CLOUD_FOOD_API_URL[lang]}?query=${encodeURIComponent(query)}`);
         const r = res.ok ? await res.json() : null;
-        if (!r || r.confidence < 0.8) return null;
+        if (!r) return null;
         // The words of the query with the number the app read go in a row in the name of the answer, each may
         // differ by a letter, without the quantity the cloud read: the number is part of the name. «ессентуки 17»,
         // «7up», «каша 5 злаков» → «многозерновая кашка 5 злаков» are one serving, not 17, 7 or 5, «хлеб 8 злаков
@@ -750,13 +814,22 @@ const fetchCloudFood = async (text) => {
         const inName = (text) => !parseQuantity(text).guessed &&
             words.some((_, i) => text.split(" ").every((w, j) => similarity(words[i + j] || "", w) >= 0.8));
         const whole = r.amount ? withoutAmounts(query).some(([rest]) => inName(rest)) : inName(query);
-        // A weak match is another food: "apple" → Fanta Apple
-        if (!whole && !resemblesQuery(r, name)) return null;
-        // A food of the user almost as good as the answer wins
-        if (r.confidence <= (matchFood(name, userFoods())?.confidence || 0) + USER_EDGE) return null;
         // Only the cloud read the quantity, or the app took a number of the name for it: the grams of the cloud
         // are taken, and the name with its words is no synonym
         const grams = r.amount && (parsed.guessed || whole) ? r.amount.grams : null;
+        // The confidence of the cloud is on the scale of the app (scoreFood), and the cloud also knows typos and
+        // colloquial words («картоха» → картошка). The app takes its own only when it took a number for the
+        // quantity that the cloud did not: «сыр 4» → «киш 4 сыра» is a weak match of «сыр»
+        const parses = parseQuery(name);
+        const own = scoreFood(parses, refFood(r));
+        const confidence = r.amount || parsed.guessed || whole ? r.confidence : own;
+        // An answer of the brand of the query is taken from EMPTY_NAME: a query of a brand only («ред булл») gets no
+        // more from the cloud
+        const bar = parses.some((p) => p.brand && p.brand === r.brand) ? EMPTY_NAME : CLOUD_MATCH;
+        // A food of the user almost as good wins; the number is part of the name, so it is compared with the query
+        const user = matchFood(whole ? query : name, userFoods())?.confidence || 0;
+        if (confidence < bar || confidence <= user + USER_EDGE || (joined && Math.max(own, r.confidence) < JOINED_MATCH))
+            return null;
         // The name is a synonym, so it finds the food locally from now on
         const food = refFood({...r, names: [...(r.names || []), ...(grams || whole ? [] : [name])]});
         return {food, grams: grams || (whole ? toGrams(1, "pc", food) : null), whole};
@@ -765,9 +838,10 @@ const fetchCloudFood = async (text) => {
     }
 };
 
-// Adds a cloud food to the search unless the user has it (same id or name); true when added
+// Adds a cloud food to the search unless it is there; true when added. A food of the user like it is no reason:
+// fetchCloudFood gives a food only surer than the foods of the user
 const mergeCloudFood = (food) => {
-    if (foods.some((f) => f.id === food.id && !f.archived) || isConfident(matchFood(food[lang]))) return false;
+    if (getActiveFoods().some((f) => f.id === food.id)) return false;
     cloudFoods.push(food);
     return true;
 };
@@ -810,23 +884,30 @@ const unitOf = (word) => {
     if (/^(кг|kg|кило|килограмм|килограмма|килограммов)$/.test(w)) return "kg";
     if (/^(мл|ml|миллилитр|миллилитра|миллилитров)$/.test(w)) return "ml";
     if (/^(л|l|литр|литра|литров|liter|liters|litre|litres)$/.test(w)) return "l";
+    // Weights only with a number, as grams: «pound cake» is a cake
+    if (/^(oz|ounce|ounces)$/.test(w)) return "oz";
+    if (/^(lb|lbs|pound|pounds)$/.test(w)) return "lb";
     if (/^(шт|штук|штука|штуки|штучки|pc|pcs|piece|pieces)$/.test(w)) return "pc";
-    if (
-        /^(кусок|куска|кусков|кусочек|кусочка|кусочков|куски|кусочки|slice|slices)$/.test(
-            w,
-        )
-    ) return "pc";
+    if (/^(кусок|куска|кусков|куски|кусочек|кусочка|кусочков|кусочки|ломтик|ломтика|ломтиков|ломтики|доль(ка|ки|ку|ек)|slices?|wedges?)$/.test(w))
+        return "slice";
     if (/^(чл|tsp|teaspoon|teaspoons)$/.test(w)) return "tsp";
     if (/^(стл|tbsp|tablespoon|tablespoons)$/.test(w) || /^лож/.test(w)) return "tbsp";
-    if (/^(стакан|стакана|стаканов|стаканчик|кружка|чашка|cup|cups|glass|glasses)$/.test(w)) return "cup";
+    if (/^(стакан|стакана|стаканов|стаканчик|кружка|чашка|бокал|бокала|бокалов|фужер|cups?|glass|glasses|mugs?)$/.test(w))
+        return "cup";
     if (/^(порция|порции|порций|порцию|serving|servings)$/.test(w)) return "serving";
+    // Containers, as in the units of the cloud: «тарелка борща», «бутылка пива», «горсть миндаля», «a can of beans»
+    if (/^(тарел(ка|ки|ку|ок|очка)|мис(ка|ки|ку|ок|очка)|plates?|bowls?)$/.test(w)) return "plate";
+    if (/^(пач(ка|ки|ку|ек)|упаков(ка|ки|ку|ок)|бан(ка|ки|ку|ок|очка)|бутыл(ка|ки|ку|ок|очка)|(pack|packet|package|can|tin|bottle|jar|bag|carton)s?|box(es)?)$/.test(w))
+        return "pack";
+    if (/^(горст(ь|и|ей|очка)|handfuls?)$/.test(w)) return "handful";
     return null;
 };
 
 // Units that can be written without a number: "a glass of milk"
-const COUNTABLE_UNITS = ["pc", "tsp", "tbsp", "cup", "serving"];
+const COUNTABLE_UNITS = ["pc", "slice", "tsp", "tbsp", "cup", "serving", "plate", "pack", "handful"];
 
-// Spoons and a cup weigh what the food says, else their millilitres (cup: 240 ml) × density
+// Spoons and a cup weigh what the food says, else their millilitres (cup: 240 ml) × density; a container without
+// its size is a serving
 const toGrams = (count, unit, food) => {
     const serving = food?.servingGrams || DEFAULT_SERVING;
     const density = food?.density || 1;
@@ -836,11 +917,18 @@ const toGrams = (count, unit, food) => {
             kg: 1000,
             ml: density,
             l: 1000 * density,
+            oz: 28.35,
+            lb: 453.6,
             pc: food?.pieceGrams || serving,
+            // A chunk is a slice, not a piece: «хлеб 2 куска» are 2 slices, not 2 servings of bread
+            slice: food?.sliceGrams || food?.pieceGrams || serving,
             tsp: food?.tspGrams || 5 * density,
             tbsp: food?.tbspGrams || 15 * density,
             cup: food?.cupGrams || 240 * density,
             serving,
+            plate: food?.plateGrams,
+            pack: food?.packGrams,
+            handful: food?.handfulGrams,
         }[unit] || serving;
     return Math.max(1, Math.round(count * k));
 };
@@ -851,6 +939,7 @@ const toGrams = (count, unit, food) => {
 const normalizeAmounts = (text) => {
     const words = [];
     text
+        .replace(/\s*(?:процент[а-я]*|percents?)(?![a-zа-я])/gi, "%")
         .replace(/\s+%/g, "%")
         .replace(/(^|\s)ч\.\s?л\.?/gi, "$1 чл ")
         .replace(/(^|\s)ст\.\s?л\.?/gi, "$1 стл ")
@@ -962,7 +1051,10 @@ const splitParts = (text) =>
     text
         .split(/[;\n]|(?<!\d),|,(?!\d)|(?<!(?:^|\s)\p{Lu}\p{Ll}?)\.\s+(?=\p{Lu})/u)
         .map((part) => normalizeAmounts(norm(part)))
-        .filter(Boolean);
+        .filter(Boolean)
+        // A part of a cooking method or equipment only belongs to the food before it: «chicken breast, grilled»
+        .reduce((parts, part) => (parts.length && parseQuery(part).some((p) => !p.name.length && !p.brand)
+            ? [...parts.slice(0, -1), `${parts.at(-1)} ${part}`] : [...parts, part]), []);
 
 // Pieces of the text: parts split by quantities, unless a part is a food whole: locally or by the answer of
 // the cloud, whose name has its number («пицца 4 сыра», «хлеб 8 злаков 2 куска»)
@@ -982,8 +1074,9 @@ const splitFragments = (text) => splitPieces(text).flatMap(splitJoined);
 const parseQuantity = (fragment) => {
     let text = normalizeAmounts(fragment);
 
-    // A whole number not followed by %: «молоко 3.2%» is a kind of milk, not 3.2 pieces
-    const number = text.match(/(\d+(?:[.,]\d+)?)(?![.,]?\d|\s*%)\s*([a-zа-я]+\.?)?/i);
+    // A whole number not followed by % and not glued to a word: «молоко 3.2%» is a kind of milk, not 3.2 pieces;
+    // «кофе x2» is a name, perhaps of a food the user will create
+    const number = text.match(/(?<![a-zа-я\d.,])(\d+(?:[.,]\d+)?)(?![.,]?\d|\s*%)\s*([a-zа-я]+\.?)?/i);
     if (number) {
         const count = +number[1].replace(",", ".") || 1;
         let unit = number[2] ? unitOf(number[2]) : null;
@@ -1046,10 +1139,11 @@ const parseMeal = (text) =>
         const query = clean(name);
         const match = matchFood(query);
         // A weak match waits for the cloud, which may know the food (loadCloudItems); without its food
-        // (null) the weak match is taken
+        // (null) the weak match is taken from WEAK_MATCH
         const answer = cloudAnswers.get(fragment);
-        const food = answer ? answer.food : match && (isConfident(match) || answer === null) ? match.food : null;
-        // The grams of the cloud for a quantity the app does not read: «тарелка супа»
+        const weak = answer === null && match?.confidence >= WEAK_MATCH;
+        const food = answer ? answer.food : isConfident(match) || weak ? match.food : null;
+        // The grams of the cloud for a quantity the app does not read: «a spoonful of honey»
         const grams = answer?.grams || toGrams(count, unit, food);
         const item = food
             ? makeItem(food, grams)
@@ -1202,8 +1296,6 @@ const searchBack = $("search-back");
 /* --- Portion --- */
 const portionSheet = $("portion-sheet");
 const portionTitle = $("portion-title");
-const portionInfo = $("portion-info");
-const portionAllergens = $("portion-allergens");
 const portionGrams = $("portion-grams");
 const portionMinus = $("portion-minus");
 const portionPlus = $("portion-plus");
@@ -1294,6 +1386,9 @@ const setLanguage = () => {
     lang = navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en";
     document.documentElement.lang = lang;
     S = translations[lang];
+    phrases = Object.fromEntries(["brand", "cook", "equipment"].map((k) =>
+        [k, Object.fromEntries(Object.entries(S[`${k}Phrases`]).map(([phrase, key]) => [normalizePhrase(phrase), key]))]));
+    brandWords = new Set(Object.keys(phrases.brand).flatMap((phrase) => phrase.split(" ")));
 
     document
         .querySelectorAll("[data-i18n]")
@@ -2156,7 +2251,7 @@ const loadCloudItems = async () => {
     if (cloudMealNames === key) return;
     cloudMealNames = key;
 
-    const answers = await Promise.all(queries.map(fetchCloudFood));
+    const answers = await Promise.all(queries.map((q) => fetchCloudFood(q, joined.includes(q))));
     if (!meal) return;
     // The food of the user or of the session with the id of the answer takes its place, with the grams of the cloud
     // («тарелка борща» → the starter борщ); without a food (none found, no network, another food of the same name) null
@@ -2647,11 +2742,6 @@ const openPortion = (i, source = "meal") => {
     const food = findFood(item.foodId);
 
     portionTitle.textContent = food ? foodName(food) : item.name;
-    portionInfo.textContent = food ? foodDetails(food) : "";
-    const allergens = userAllergens(food);
-    portionAllergens.textContent = allergens.length
-        ? `${S.allergens}: ${allergens.map(allergenName).join(", ").toLowerCase()}`
-        : "";
     portionGrams.value = String(item.grams);
 
     const exists = item.foodId != null;
@@ -3326,9 +3416,13 @@ dishSave.onclick = () => {
     const food = {
         aliases: [],
         pieceGrams: null,
+        sliceGrams: null,
         tspGrams: null,
         tbspGrams: null,
         cupGrams: null,
+        plateGrams: null,
+        packGrams: null,
+        handfulGrams: null,
         density: 1,
         cooks: [],
         equipment: [],

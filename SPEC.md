@@ -14,11 +14,11 @@ implementation; this document defines intent, data contracts, invariants, and sa
   `sumItems()` → diary and statistics.
 - Preserve per-100-g nutrition, item grams, food IDs, archived-food exclusion, and local-first
   behavior.
-- A confident local match is `>= CONFIDENT_MATCH` (`0.9`): below it the cloud is asked, since the
-  food may be another one with almost the same words ("гречневая каша на молоке" → "рисовая каша на
-  молоке", 0.81). Foods of the user have an edge of `USER_EDGE` (`0.05`): one of them is confident from
-  `0.85` (`isConfident`), and a cloud answer is taken only when its confidence beats the best food of the
-  user by more than `0.05`. The cloud duplicate check uses `isConfident` too.
+- Foods are scored as the cloud function scores them (section 5), so a local confidence and a cloud one are
+  on one scale. A confident local match is `>= CONFIDENT_MATCH` (`0.9`): below it the cloud is asked, since
+  the food may be another one with almost the same words ("хлеб" → "банановый хлеб", 0.83). Foods of the
+  user have an edge of `USER_EDGE` (`0.05`): one of them is confident from `0.85` (`isConfident`), and a
+  cloud answer is taken only when its confidence beats the best food of the user by more than `0.05`.
 - Never save a meal with zero items or any `foodId == null` item.
 - Reuse existing sheets, cards, tags, icons, numeric masks, and translations.
 - Do not add frameworks, dependencies, modules, or additional JS files.
@@ -149,8 +149,9 @@ Reset removes the flag and loads them again.
            phosphorus, copper, manganese, selenium, iodine } | null,                 // MINERAL_KEYS
   ingredients: [{ foodId, grams }],
   yieldGrams: number | null,
-  servingGrams, pieceGrams: number | null,
+  servingGrams, pieceGrams, sliceGrams: number | null,
   tspGrams, tbspGrams, cupGrams: number | null,  // catalog sizes of the spoons and the 240 ml cup
+  plateGrams, packGrams, handfulGrams: number | null,  // catalog sizes of the containers
   density,                        // g per ml, 1 when unknown
   healthScore: number | null,
   tags: [], allergens: [],        // ALLERGENS keys
@@ -170,9 +171,17 @@ Reset removes the flag and loads them again.
   banana, avocado, quinoa, seeds, tuna, chicken, pork, beef), in this order in the UI. The keys are
   those of the cloud food function; names: `allergenNames` in `data.js`.
 - Cooking methods, equipment and brands of catalog records are keys too; their names are
-  `cookNames`, `equipmentNames` and `brandNames` in `data.js`.
+  `cookNames`, `equipmentNames` and `brandNames` in `data.js`. The words of a query that name them are
+  `cookPhrases`, `equipmentPhrases` and `brandPhrases` (phrase → key, the tables of the cloud function in the
+  initial form of the words), and `cookPreps` gives the general method of each cooking method.
 - `servingGrams` is the default search portion: `sizes.middle`, else `medium`, else `plate`, else 100.
 - `pieceGrams` is used for piece conversion; fallback is serving grams.
+- `sliceGrams` (`sizes.slice`) weighs a chunk or a slice: «кусок», «ломтик», «slice»; fallback is `pieceGrams`,
+  then serving grams. «хлеб 2 куска» → 60 г, not two servings of bread; a piece never takes the slice («лимон
+  1 шт» is not 8 г).
+- The containers weigh their catalog sizes, as the units of the cloud: `plateGrams` (`sizes.plate`) a plate or a
+  bowl, `packGrams` (`sizes.pack`, else `sizes.large`) a pack, a can or a bottle, `handfulGrams` (`sizes.handful`)
+  a handful; without the size, the serving.
 - `ingredients` is non-empty only for app-created recipes.
 - IDs: catalog foods (starter and cloud) keep the catalog id, shared by the RU and EN catalogs; foods the
   user creates get `nextFoodId()`: one less than the smallest id, `-1` first. Editing keeps the id.
@@ -194,7 +203,7 @@ One JSON object per food, in the format of the cloud function (section 6); value
   minerals: { ca, fe, k, mg, zn, p, cu, mn, se, i, na },  // na mg → salt = na / 400 g
   fatty_acids: { saturated, "omega-3", "omega-6", "omega-9" },  // cloud omega acids are here or in vitamins
   sugars: { lactose },           // cloud records: lactose is here or in nutrients
-  sizes: { middle, medium, plate, piece, tsp, tbsp, cup },  // grams: serving, piece, spoons, 240 ml cup
+  sizes: { middle, medium, plate, piece, slice, tsp, tbsp, cup },  // grams: serving, piece, slice, spoons, 240 ml cup
   names: [],                     // synonyms for search
   allergens: [], cooks: [], equipment, brand   // keys (equipment: one string key); absent when none
 }
@@ -277,8 +286,36 @@ Active list:
 [...foods.filter(f => !f.archived), ...cloudFoods]
 ```
 
-Normalization: lowercase, `ё→е`, remove punctuation, split hyphens/whitespace, Russian stemming,
-basic English plurals. Match against `ru`, `en`, and aliases.
+Every active food is scored as the cloud function scores its candidates (`search.py` of the catalog), without
+its stage of selecting candidates by keys.
+
+- Normalization (`normalizePhrase`): lowercase, `ё→е`, remove punctuation, a fraction is one word («3,2» →
+  «3.2»), split hyphens/whitespace, Russian stemming (`ruEndings`), basic English plurals. The cloud uses the
+  initial forms of the words (pymorphy3); stems are close, and frequent forms the endings miss go through
+  `wordForms` of `data.js` first: «чая» → чай, «яиц» → яйцо, «печенек» → печенье, «cookies» → cookie.
+- Parse (`parseQuery`): the phrases of `brandPhrases`, `cookPhrases` and `equipmentPhrases` in the query; a
+  parse for each combination of one brand, one cooking method and one equipment or none of them, their words
+  apart. The other words are the name (`nameWords`): without `functionWords` and repeats, a word of
+  `attachedWords` (negation, purpose) stays with the next one: «кофе без сахара» → кофе, «без сахар». A parse
+  with nothing (function words only: «в» of «кофе 3 в 1») is dropped: without the candidates of the cloud it
+  would give every food `EMPTY_NAME`.
+- Names of a food (`foodWords`): its name (weight 1) and aliases (`ALTERNATIVE_NAME`, 0.96), each with all
+  its words and without the words of its own brand, cooking methods and equipment («латте kfc» of `kfc` →
+  латте).
+- Words (`similarity`): the same → 1; the same first letter → the rapidfuzz ratio `2 × common letters / sum
+  of lengths` from 0.8, else 0. «кофэ» ≈ «кофе» 0.86, «суши» ≠ «суп». A word of a brand phrase (`brandWords`)
+  matches only itself, as in the cloud: «milka chocolate» is not milk chocolate (0.5, not 0.94), «coke» not
+  «cooked»; but «cesar salad» no longer finds Caesar salad offline (Little Caesars).
+- Name (`nameSimilarity`): F-measure with recall twice as important: recall is the mean best similarity of the
+  words of the query, precision that of the words of the name. «хлеб» → «банановый хлеб» 0.83, «банановый
+  хлеб» → «хлеб» 0.56. An empty name of the query (only a brand: «кока кола») gives 1 for an empty name of
+  the food and `EMPTY_NAME` (0.5) for another.
+- Factors (`keyFactor`, `cookFactor`; the food has another one / none / the query has none): brand 0.3 / 0.5 /
+  0.95; cooking method 0.5 / 0.7 / 0.98, the same general method (`cookPreps`) 0.85, a fresh or raw food for a
+  query without a method 0.99; equipment 0.8 / 0.8 / 0.99 (the cloud gives 0.95 for none when the methods of
+  the food are usual for the equipment; the app does not know them).
+- `scoreFood(parses, food)`: the best parse of name × brand × cooking method × equipment. Not taken from the
+  cloud: completeness of the data, raw food, «без X» met by the data, spelling variants, colloquial words.
 
 `rankFoods(query, activeFoods)`:
 
@@ -326,33 +363,36 @@ One catalog record (section 3) with `confidence`, or `null` when nothing is foun
 
 «пол литра молока» → `{value: 500, unit: "ml", grams: 500}`, «2 яйца» → `{value: 2, unit: "piece", grams: 102}`.
 
-- The checks below compare the answer with the name: the piece without the quantity the app reads
-  (`parseQuantity`).
-- `grams` is `amount.grams` only when the app read no quantity in the piece («тарелка супа» → 300 г);
+- The answer is compared with the foods of the user on the name: the piece without the quantity the app
+  reads (`parseQuantity`).
+- `grams` is `amount.grams` only when the app read no quantity in the piece («a spoonful of honey» → 21 г);
   otherwise the app counts the grams itself and `grams` is `null`.
 - `whole`: the words of the query with the number the app read go in a row in the name of the answer, each may
   differ by a letter (`similarity` ≥ 0.8); when the cloud read a quantity (`amount`), the query without one of
   its quantities (`withoutAmounts`) is taken. «ессентуки 17», «7up», «пиво балтика 7 экспортное», «каша 5
   злаков» → «многозерновая кашка 5 злаков»; «хлеб 8 злаков 2 куска», «2 куска хлеба 8 злаков» → «хлеб 8
   злаков» and 2 chunks, 60 г. The number is part of the name, `grams` is the grams of the cloud or one serving
-  of the food, not 17, and such an answer resembles the query by itself. «сыр 4» → «киш 4 сыра» (0.86) is
+  of the food, not 17, and the confidence of such an answer is the cloud's. «сыр 4» → «киш 4 сыра» (0.86) is
   not: the words are not in a row; «гречка 200 г» → «гречка» is not: no number is left in the name. Checked
   on 137 answers of the real function to the pieces and parts of the benchmark and other phrases: no wrong
   `whole`.
 
-- `confidence < 0.8` → ignored: a weak match is another food ("apple" → Fanta Apple).
+- The confidence of the answer is the cloud's: it is on the scale of `scoreFood`, and the cloud also knows
+  typos and colloquial words («картоха» → картошка 0.97, the app 0). The app scores the answer itself
+  (`scoreFood(parseQuery(name), refFood(r))`) only when it took a number for the quantity and the cloud read
+  no quantity and the number is not `whole`: «сыр 4» → «киш 4 сыра» is 0.71 for «сыр».
+- `confidence < CLOUD_MATCH` (`0.8`, the bar of the cloud itself) → ignored: a weak match is another food. An
+  answer of a brand of the query (a parse with the brand of the record) is taken from `EMPTY_NAME` (`0.5`): the
+  cloud gives a query of a brand only no more («ред булл» → энергетический напиток Red Bull, «pringles»).
 - `confidence <= best match among userFoods() + USER_EDGE` → ignored: the food of the user wins
-  ("греча": гречка 0.8 beats an answer of 0.83, not one of 0.9).
-- The food must resemble the query (`resemblesQuery`): `name` or one of `names` shares `>= 0.8` of the
-  words with it in any order (`wordShare`: matched words of both phrases, a similar word counts in part:
-  "вино белое" → "сухое белое вино", "йогурт клубничный" → "клубничный йогурт 1%"), begins with it
-  ("солянка" → "солянка городская"), or begins with its first word and has all its other words ("вино 16%" →
-  "вино десертное 16%"). Rejected: "apple" → "fanta apple", "суп" → "приправа для супа", "хлеб" →
-  "банановый хлеб" (one word of two or four). The function also answers a word being typed ("хинк" →
-  асафетида via "хинг"), which this rejects. With an `amount` the name may also hold every word of the
-  food and the words of a quantity the app does not read ("тарелка супа" → "суп"). Of 61 checked queries plus 18 new ones, only 4 changed with the
-  word-share rule, all to the right food.
-- `phraseSimilarity = 0.9 * wordShare + 0.1 * similarity` of the whole strings (local matching).
+  ("гречневая": гречка 0.8 by «гречневая каша» beats an answer of 0.83, not one of 0.9; «латте kfc» → the
+  same latte of KFC as the user's). For a `whole` answer the foods of the user are matched with the whole query,
+  the number is part of the name: «pizza 4 cheeses» → pizza 4 cheeses, not the user's «Pizza, cheese».
+- On the 1067 labeled queries of the benchmark of the cloud function (743 RU, 324 EN), one food per query, the
+  right food is found for 93.5% RU and 93.8% EN with the cloud (78.2% and 75.3% with the word check
+  `resemblesQuery` before), and 43.5% and 40.7% without it on the starter set (40.0% and 41.7%); a wrong food
+  without the cloud for 14.7% RU and 11.1% EN (27.1% and 23.5% with the weak match from 0.5), the rest stays
+  unknown.
 - Converted by `refFood({...r, names: [...names, name]})`: the name becomes a synonym so the food is found
   locally from now on; not when only the cloud read the quantity (the name holds its words). Kind is the
   record's, `product` by default; the catalog id is kept.
@@ -363,10 +403,12 @@ One catalog record (section 3) with `confidence`, or `null` when nothing is foun
 
 ```js
 mergeCloudFood(food):            // true when added to the search
-  if foods has food.id not archived: return false                       // the user has this food
-  if isConfident(matchFood(food[lang])): return false                    // a local food has this name
+  if getActiveFoods() has food.id: return false                         // the user or the session has it
   cloudFoods.push(food); return true
 ```
+
+A food of the user of the same name is no reason to skip the answer: `fetchCloudFood` gives a food only surer
+than every food of the user, so «вареная картошка» → вареная is added next to the user's «Картофель (жареное)».
 
 A cloud food lives in memory only; `findFood` looks in `cloudFoods` first, then in `foods`.
 `keepFoods(ids)` moves the cloud foods with these ids to `foods` and saves; it runs on meal save (item
@@ -387,17 +429,24 @@ Search:
 Meal:
 
 - `parseMeal` leaves a weak local match (not `isConfident`: a food of the user below `0.85`, a cloud food of
-  the session below `0.9`) unresolved, so it waits for the cloud.
+  the session below `0.9`) unresolved, so it waits for the cloud. Without a food of the cloud for it (`null`)
+  the weak match is taken from `WEAK_MATCH` (`0.6`); below it the food stays unknown rather than another one:
+  «куриный бульон» → куриное яйцо (0.5), «торт наполеон» → торт медовик.
 - After parse, `loadCloudItems` requests the fragments of the unresolved items, the pieces split by «и»,
   «с» (`splitJoined`), which may be one food: «хлеб с маслом» → бутерброд с маслом, and the parts split by
   quantities, which may be a name with its number: «пицца 4 сыра». An answer with the number in its name
-  (`whole`) keeps the part whole; any other answer to a part is not used. About one request more for a text
-  without commas, sent together with the others.
+  (`whole`) keeps the part whole; any other answer to a part is not used. An answer to a joined piece is one
+  food only when the app's own score of it (`scoreFood`) or the cloud's confidence is `>= JOINED_MATCH`
+  (`0.95`): a name without other words («хлеб с маслом» 0.96, «вареники с картошкой» of Ашан 0.95 of the app)
+  or a typo the cloud knows («чаек с лимоном» → чай с лимоном, 0.98 of the cloud). The cloud takes several
+  foods for one with other words, below both: «гречка и котлета» → котлеты из гречки с авокадо (0.91 of the
+  app, 0.9 of the cloud), «tea and cookies» → glazed tea cookies. About one request more for a text without
+  commas, sent together with the others.
 - `cloudAnswers` keeps the answer of each piece of text: `{food, grams, whole}` when its food is merged or the user
-  or the session has a food with its id (then that food, with the grams of the cloud: «тарелка борща» → the
-  starter борщ),
+  or the session has a food with its id (then that food, with the grams of the cloud: «a spoonful of coffee» →
+  the starter coffee),
   else `null` (none found, no network, or another local food of the same name). `parseMeal` takes the food and grams of the
-  answer; with `null` the weak local match; a piece with a food is not split.
+  answer; with `null` the weak local match from `WEAK_MATCH`; a piece with a food is not split.
 - `cloudMealNames` prevents repeating the same set; `cloudAnswers` is cleared on meal open, so a meal
   opened again with the network asks again.
 - The answer is applied by `applyParse()` while the meal is open; it keeps changed items.
@@ -435,8 +484,8 @@ Brand, cooking methods, equipment (keys, names in `data.js`):
   line under the items and the ingredients, the sources chart labels («Гречка   120 г») and the summaries
   of the macros, meals and nutrients charts.
 - `foodDetails(food)`: cooking methods, then equipment, comma-separated: «жареное, сковорода»; small grey
-  line under the name in search results, quick lists, meal item cards, portion sheet (`#portion-info`) and
-  the dish-form suggestion. Not in the diary.
+  line under the name in search results, quick lists, meal item cards and the dish-form suggestion. Not in the
+  diary or the portion sheet: it opens from a card that has the line.
 - No line when empty; keys missing from the dictionaries are not shown. Dictionary text is not passed
   through `clean()` (it would drop the commas).
 
@@ -478,13 +527,15 @@ The app splits the text itself, the same with the network and without it; the cl
 
 1. `splitParts`: by semicolon, newline, comma not between digits and the end of a sentence (a period before a
    capital letter: «Гречка 150 г. Кофе», but not after an abbreviation of one or two letters with a capital:
-   «Dr. Pepper»); then `normalizeAmounts`. `splitPieces` splits each part by `splitByAmounts` unless the part
-   is a food whole: `namedFood` or a `whole` answer of the cloud.
+   «Dr. Pepper»); then `normalizeAmounts`. A part of a cooking method or equipment only (a parse without a name
+   and a brand) joins the part before it: «chicken breast, grilled», «курица, жареная». `splitPieces` splits each
+   part by `splitByAmounts` unless the part is a food whole: `namedFood` or a `whole` answer of the cloud.
 2. `normalizeAmounts`: number words of both languages (`numberWords` in `data.js`) become numbers, and
    consecutive ones add up: «пять» → 5, «двести пятьдесят» → 250, «полтора» → 1.5, «пол литра» → «0.5
    литра», «половина» → 0.5, «пару» → 2 (not after «на»: «на пару» is steamed). «пол» glued to a unit
    halves it: «полкило», «поллитра», «полстакана». Spoons become `чл` / `стл`. The English fillers «a», «an»,
-   «of» are dropped: «half a banana», «a couple of eggs». A space before `%` goes: «молоко 3,2 %».
+   «of» are dropped: «half a banana», «a couple of eggs». «процент(а, ов)», «percent(s)» become `%`, and a
+   space before `%` goes: «творог 9 процентов», «молоко 3,2 %» → «9%», «3,2%».
 3. `splitByAmounts`: a quantity (a number with its units, `isAmount`) starts or ends a food without a comma.
    - When the piece ends with a quantity, quantities follow their foods: «яйцо 1 шт молоко 200 мл» → «яйцо
      1 шт», «молоко 200 мл».
@@ -510,11 +561,12 @@ grams of an old item with its quantity, which must not depend on the foods.
 
 - `normalizeAmounts`;
 - first whole number not followed by `%`; comma/dot decimals («молоко 3.2% 200 мл» → 200 ml of
-  «молоко 3.2%»: a percent is part of the name);
+  «молоко 3.2%»: a percent is part of the name); a number glued after a letter is part of the name too: «кофе x2»
+  is no quantity, perhaps a food the user will create, «сок j7»;
 - optional unit; strip quantity from name;
 - no unit + count ≤ 20 → pieces;
 - no unit + count > 20 → grams;
-- no number + countable unit → one unit;
+- no number + countable unit (all but g, kg, ml, l, oz, lb) → one unit: «тарелка борща», «a can of beans»;
 - nothing → one piece, `guessed`: the grams of the cloud answer are taken then.
 
 | Unit | Grams |
@@ -522,11 +574,16 @@ grams of an old item with its quantity, which must not depend on the foods.
 | g | 1 |
 | kg | 1000 |
 | ml, l | 1, 1000 × `density` |
+| oz, lb («oz», «ounce», «lb», «lbs», «pound») | 28.35, 453.6; only with a number, as grams: «pound cake» is a cake |
 | piece | `pieceGrams || servingGrams || 100` |
+| slice («кусок», «ломтик», «долька», «slice», «wedge») | `sliceGrams || pieceGrams || servingGrams || 100` |
 | tsp | `tspGrams || 5 × density` |
 | tbsp | `tbspGrams || 15 × density` |
-| cup | `cupGrams || 240 × density` (240 ml in both languages, as `sizes.cup` of the catalog) |
+| cup («стакан», «чашка», «кружка», «бокал», «фужер», «cup», «glass», «mug») | `cupGrams || 240 × density` (240 ml in both languages, as `sizes.cup` of the catalog) |
 | serving | `servingGrams || 100` |
+| plate («тарелка», «миска», «plate», «bowl») | `plateGrams || servingGrams || 100` |
+| pack («пачка», «упаковка», «банка», «бутылка», «pack», «packet», «package», «can», «tin», «bottle», «jar», «box», «bag», «carton») | `packGrams || servingGrams || 100` |
+| handful («горсть», «handful») | `handfulGrams || servingGrams || 100` |
 
 `density` (g per ml) comes from the catalog sizes: `cup / 240`, else `tbsp / 15`, else `tsp / 5`, else 1;
 the cup goes first since the catalog spoons are uneven (milk: 1.2 by a spoon, 1.0 by the cup; black tea spoons
@@ -625,7 +682,7 @@ Save:
 
 - new food gets `nextFoodId()` (negative);
 - editing any food (starter, cloud, created) keeps its ID and the fields the form has not (aliases,
-  pieceGrams, cooks, equipment, brand: taken from `dish.base`); `putFood` replaces it in `foods` (a cloud
+  the unit sizes, cooks, equipment, brand: taken from `dish.base`); `putFood` replaces it in `foods` (a cloud
   food enters `foods`);
 - a recipe keeps its cloud ingredients (`keepFoods`);
 - name is saved to both `ru` and `en`;
@@ -646,15 +703,14 @@ Name suggestion (new food only):
   hides it (`updateDish`, chip clicks);
 - a tap opens the food as a copy (`openDishPage({food, action, copy: true})`): every value (name, kind,
   nutrients, micros, allergens, tags, serving) is in the form, and its other fields (cooks,
-  equipment, brand, pieceGrams, aliases) are kept from `dish.base`; saving makes a new food (negative id);
+  equipment, brand, the unit sizes, aliases) are kept from `dish.base`; saving makes a new food (negative id);
 - an existing food gets no suggestion and no auto-prefill.
 
 ## 10. Portion Sheet
 
 Opened from a resolved meal item or recipe ingredient.
 
-- title (name with brand), cooking methods and equipment line, the user's allergens of the food (red),
-  grams input, minus/plus, create/delete/OK;
+- title (name with brand), grams input, minus/plus, create/delete/OK;
 - max 5000 g, min 1 on save;
 - step = serving grams or 100;
 - OK saves and recalculates recipe if ingredient;
@@ -793,9 +849,7 @@ the label restores automatic values.
 Allergies: the last profile section, chips of all `ALLERGENS` (`renderChips`, like the meal and
 food editor tags and the editor allergens); a tap toggles the key in `person.allergens` and saves at once.
 `userAllergens(food)` gives the marked allergens of a food; the name is red when it has any on meal item
-cards, search results and quick lists, and the portion sheet lists them in red (`#portion-allergens`:
-«Аллергены: коровье молоко, лактоза», empty when none). `#day-micro` shows the marked allergens of each
-food in red. `itemAllergens(item)` gives an item's allergens from its food.
+cards, search results and quick lists. `#day-micro` shows the marked allergens of each food in red. `itemAllergens(item)` gives an item's allergens from its food.
 
 Health score:
 
@@ -967,8 +1021,8 @@ profile: profile, person-allergens
 | `loadStarterFoods` | starter set into `foods` until loaded |
 | `keepFoods` / `putFood` | a used cloud food or an edited food into `foods` |
 | `getActiveFoods` | active list |
-| `matchScore` / `rankFoods` / `matchFood` | matching |
-| `fetchCloudFood` / `resemblesQuery` / `mergeCloudFood` | cloud |
+| `parseQuery` / `scoreFood` / `rankFoods` / `matchFood` | matching |
+| `fetchCloudFood` / `mergeCloudFood` | cloud |
 | `parseMeal` / `applyParse` / `loadCloudItems` | parsing |
 | `makeItem` / `sumItems` | item snapshot/aggregation |
 | `computeHealth` | health score |
@@ -991,7 +1045,9 @@ profile: profile, person-allergens
   `parseQuantity`, `unitOf`, `toGrams`, `applyParse`.
 - Search: `SEARCH_TABS`, `QUICK_TABS`, `searchActiveFoods`, `searchFoods`, `resultHtml`,
   `renderSearchResults`, `pickFood`.
-- Cloud: `fetchCloudFood`, `resemblesQuery`, `mergeCloudFood`, search trigger, meal trigger;
+- Matching: `parseQuery`, `scoreFood` and the phrase tables of `data.js`; keep the constants of the cloud
+  function, so its confidence stays on the scale of the app.
+- Cloud: `fetchCloudFood`, `mergeCloudFood`, search trigger, meal trigger;
   preserve one query per request, catalog response, `isConfident`, silent failure.
 - Stats: `getRange`, `getBuckets`, chart renderers, `renderStats`.
 - Translation: both `data.js` languages; use `data-i18n*`.
@@ -1015,18 +1071,19 @@ function from test data. App internals are reached through
 behavior.
 
 Below the tests a parsing benchmark (`BENCH`) parses phrases as people write and say them and shows the share
-parsed right («Разбор без сети: 124 из 130»), the share of each theme and the misses. It is not a pass/fail
+parsed right («Разбор без сети: 129 из 137»), the share of each theme and the misses. It is not a pass/fail
 test: hard and ambiguous phrases stay on purpose, and a change to the parser should not lower the share.
 
-- Its own foods (`BENCH_FOODS`: 47 RU, 23 EN) with plain sizes replace the starter ones, so the tests and the
+- Its own foods (`BENCH_FOODS`: 47 RU, 24 EN) with plain sizes replace the starter ones, so the tests and the
   benchmark do not depend on each other.
-- 130 phrases in 13 themes: commas and lines, units, number words, speech without commas, «и»/«с»/«+»,
+- 137 phrases in 13 themes: commas and lines, units, number words, speech without commas, «и»/«с»/«+»,
   fractions and percents, cases and typos, periods and capitals, extra words and multipliers, unknown foods,
   names with numbers (RU and EN), English. A written quantity differs from the serving, so a wrong split
   shows.
-- As without the network: an unresolved fragment gets no cloud answer and takes its weak match.
-- Misses now: «полбанана», «гречка 150 г кофе» (ambiguous), «съел», «на завтрак», «Pizza, 2 slices», «2 куска
-  хлеба 8 злаков» (a name in another case).
+- As without the network: an unresolved fragment gets no cloud answer and takes its weak match from `WEAK_MATCH`.
+- Misses now: «полбанана», «гречка 150 г кофе» (ambiguous), «съел», «выпил», «на завтрак» (extra words lower the
+  confidence below `WEAK_MATCH`, as expected: the user is not supposed to type them), «кефир 1% 200 мл», «Pizza, 2
+  slices», «2 куска хлеба 8 злаков» (a name in another case). «кофе x2», «eggs x3» stay names on purpose.
 
 Browser smoke test:
 
@@ -1044,7 +1101,7 @@ Complete when:
 1. Requested behavior works.
 2. Existing meal/search/parser flows still work.
 3. Local results win before cloud.
-4. Cloud duplicates are skipped (`isConfident`); a food of the user almost as good as a cloud answer wins.
+4. A cloud food already in the search is skipped (by id); a food of the user almost as good as a cloud answer wins.
 5. Unresolved meals remain blocked.
 6. Recipe totals use ingredients and yield.
 7. Diary/stats totals stay consistent.
